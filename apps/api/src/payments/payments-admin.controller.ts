@@ -3,7 +3,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Inject, NotFoundE
 import { z } from 'zod';
 import { SandboxCollections, type Collections } from '@project/adapters';
 import { CollectionsService, LendingService } from '@project/finance';
-import { applyAfterPayment } from './apply-after-payment.js';
+import { applyAfterPayment, syncDeposit } from './apply-after-payment.js';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
@@ -41,7 +41,10 @@ export class PaymentsAdminController {
   async assign(@Param('eventId') eventId: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     const { financeAccountReference, note } = parseBody(AssignBody, body);
     try {
-      return { entryId: await this.service.assignUnmatched(eventId, financeAccountReference, auth.sub, note) };
+      const entryId = await this.service.assignUnmatched(eventId, financeAccountReference, auth.sub, note);
+      const fa = await this.lending.accountByReference(financeAccountReference);
+      if (fa) await syncDeposit(this.lending, fa.id);
+      return { entryId };
     } catch (err) {
       throw new BadRequestException((err as Error).message);
     }

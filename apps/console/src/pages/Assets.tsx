@@ -373,7 +373,7 @@ export function AssetPanel({ reference, status, onChanged }: { reference: string
   const [message, setMessage] = useState<string | null>(null);
   const action = useAction();
   const a = current.data?.asset;
-  const canAssign = !a && ['approved', 'contracted'].includes(status) && can('underwriter', 'dispatch_ops', 'manager');
+  const canAssign = !a && ['approved', 'contracted', 'deposit_paid'].includes(status) && can('underwriter', 'dispatch_ops', 'manager');
 
   return (
     <div className="panel">

@@ -32,6 +32,7 @@ interface Statement {
   isPlaceholderTerms: boolean;
   outstanding: { principal: string; interest: string; fees: string; penalty: string; total: string };
   credit: string;
+  leftToPay: string;
   missed: { instalments: number; amount: string; oldestDueDate: string | null; daysOverdue: number };
   next: { dueDate: string; amount: string } | null;
   paidOffPercent: number;
@@ -335,7 +336,7 @@ function Documents() {
   return (
     <div className="panel">
       <h2>Your documents</h2>
-      <p className="small muted">We need a photo of your ID before we can approve an application. Make sure all four corners and the text are clear.</p>
+      <p className="small muted">We need a photo of your ID before we can approve an application. Make sure all four corners and the text are clear. Uploading the same type again replaces one that is still being checked.</p>
       {docs?.map((d) => (
         <div key={d.id} className="doc-row">
           <div className="row">
@@ -564,7 +565,7 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
         <div className="panel">
           <div className="row">
             <span>Left to pay</span>
-            <strong>{naira(st.outstanding.total)}</strong>
+            <strong>{naira(st.leftToPay)}</strong>
           </div>
           {st.next && (
             <div className="row">

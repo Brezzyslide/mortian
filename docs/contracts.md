@@ -10,7 +10,7 @@ An asset is handed over only after the contract is signed by the borrower, every
 4. **Borrower signs** on the signing page: reads the full text, gets an OTP on their phone, acknowledges each key term separately, confirms intention, types a name and/or draws a signature.
 5. **Guarantors sign**, each with their own link, sent only after the previous signer finishes. They see their maximum liability.
 6. **Manager countersigns** from the console (never the borrower themselves).
-7. **Execution.** Three files are written once to the contracts archive (S3 Object Lock): the agreement text (the signed original, whose hash every signer saw), a PDF copy with a signature page, and an execution certificate (every signer's evidence, every event, and the PDF's hash). After execution the database refuses any change to these pointers and hashes. The account becomes `contracted`.
+7. **Execution.** Three files are written once to the contracts archive (S3 Object Lock): the agreement text (the signed original, whose hash every signer saw), a PDF copy with a signature page, and an execution certificate (every signer's evidence, every event, and the PDF's hash). After execution the database refuses any change to these pointers and hashes. The account becomes `contracted`, or `deposit_paid` straight away if the deposit is already in credit.
 
 ## Safeguards
 

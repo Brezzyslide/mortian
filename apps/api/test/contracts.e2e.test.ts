@@ -112,6 +112,8 @@ describe('contract signing over HTTP, application to handover', () => {
     await http.post(`/v1/admin/contracts/${contractId}/countersign`).set(as('uw')).expect(403); // underwriter is not a manager
     const done = await http.post(`/v1/admin/contracts/${contractId}/countersign`).set(as('mgr')).expect(200);
     expect(done.body.certificateSha256).toMatch(/^[0-9a-f]{64}$/);
+    // The deposit was paid before the last signature: the account is ready for handover at once.
+    expect((await http.get(`/v1/admin/lending/accounts/${ref}`).set(as('mgr')).expect(200)).body.status).toBe('deposit_paid');
 
     const list = await http.get(`/v1/admin/contracts/accounts/${ref}`).set(as('mgr')).expect(200);
     expect(list.body.contracts[0]).toMatchObject({ status: 'fully_executed', isPlaceholder: true });

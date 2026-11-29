@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SandboxCollections } from '@project/adapters';
 import { kobo } from '@project/domain';
 import { createTestDatabase, type TestDatabase } from '@project/db';
-import { bookNet } from '@project/ledger';
+import { bookNet, postEntry } from '@project/ledger';
 import { CollectionsService } from './collections.js';
-import { LendingError, LendingService } from './lending.js';
+import { leftOnPlan, LendingError, LendingService } from './lending.js';
 import { MOTORCYCLE_PLACEHOLDER_TIERS } from './terms.js';
 
 let db: TestDatabase;
@@ -300,5 +300,102 @@ describe('terms and deposit before handover', () => {
     // the summary matches the schedule actually generated at handover
     expect(s2.terms!.instalmentsTotal).toBe(s2.schedule.reduce((a, i) => a + i.principal + i.interest, 0n));
     expect(s2.terms!.firstInstalment).toBe(s2.schedule[0]!.principal + s2.schedule[0]!.interest);
+  });
+});
+
+describe('deposit status', () => {
+  async function contracted() {
+    const fa = await application();
+    await lending().approve({ financeAccountId: fa.id, tier: 'B', assetPriceKobo: '150000000', underwriterId: underwriter });
+    // The contracts service does this when the last signature lands.
+    await db.pool.query(`UPDATE finance_account SET status = 'contracted' WHERE id = $1`, [fa.id]);
+    return fa;
+  }
+  const status = async (id: string) => (await db.pool.query('SELECT status FROM finance_account WHERE id = $1', [id])).rows[0].status;
+
+  it('stays contracted on a part payment and becomes deposit paid once covered, once', async () => {
+    const fa = await contracted();
+    await pay(fa.accountNumber, 10_000_000n);
+    expect(await lending().syncDepositStatus(fa.id)).toBe('contracted');
+    expect(await status(fa.id)).toBe('contracted');
+    await pay(fa.accountNumber, 20_000_000n);
+    expect(await lending().syncDepositStatus(fa.id)).toBe('deposit_paid');
+    expect(await lending().syncDepositStatus(fa.id)).toBe('deposit_paid');
+    const audit = await db.pool.query(`SELECT action FROM audit_event WHERE subject_id = $1 AND action LIKE 'lending.deposit_%'`, [fa.id]);
+    expect(audit.rows.map((r) => r.action)).toEqual(['lending.deposit_paid']);
+    const st = await lending().statement(fa.id);
+    expect(st.deposit).toMatchObject({ required: 30_000_000n, paid: 30_000_000n, remaining: 0n });
+  });
+
+  it('goes back to contracted if a deposit payment is reversed', async () => {
+    const fa = await contracted();
+    const r = await pay(fa.accountNumber, 30_000_000n);
+    if (r.outcome !== 'posted') throw new Error(r.outcome);
+    expect(await lending().syncDepositStatus(fa.id)).toBe('deposit_paid');
+    const lines = (await db.pool.query('SELECT account_code AS account, side, amount::text FROM ledger_line WHERE entry_id = $1', [r.entryId])).rows;
+    await postEntry(db.pool, {
+      idempotencyKey: `reverse:${r.entryId}`,
+      source: 'admin',
+      actorId: manager,
+      occurredAt: now,
+      description: 'Payment reversed by the bank',
+      reversesEntryId: r.entryId,
+      lines: lines.map((l) => ({ account: l.account, side: l.side === 'debit' ? 'credit' : 'debit', amount: kobo(BigInt(l.amount)) })),
+    });
+    expect(await lending().syncDepositStatus(fa.id)).toBe('contracted');
+    expect(await status(fa.id)).toBe('contracted');
+  });
+
+  it('leaves unsigned and handed-over accounts alone', async () => {
+    const fa = await application();
+    await lending().approve({ financeAccountId: fa.id, tier: 'B', assetPriceKobo: '150000000', underwriterId: underwriter });
+    await pay(fa.accountNumber, 30_000_000n);
+    expect(await lending().syncDepositStatus(fa.id)).toBeNull();
+    expect(await status(fa.id)).toBe('approved');
+    const active = await activeLoan();
+    expect(await lending().syncDepositStatus(active.id)).toBeNull();
+    expect(await status(active.id)).toBe('active');
+  });
+
+  it('hands over from deposit paid, and the daily sweep catches a missed update', async () => {
+    const fa = await contracted();
+    await pay(fa.accountNumber, 30_000_000n);
+    expect(await status(fa.id)).toBe('contracted'); // nothing synced yet: the API hook did not run
+    expect(await lending().syncAllDepositStatuses()).toBeGreaterThanOrEqual(1);
+    expect(await status(fa.id)).toBe('deposit_paid');
+    const signed = new LendingService(db.pool, () => now, { requireSignedContract: true, requireAsset: false });
+    await signed.activate(fa.id, manager, '2026-12-01');
+    expect(await status(fa.id)).toBe('active');
+  });
+});
+
+describe('left to pay', () => {
+  it('counts interest not yet due, so a flat-rate loan shows the full plan, not just principal', async () => {
+    const fa = await activeLoan();
+    const s = await lending().statement(fa.id, '2026-12-01');
+    const plan = s.schedule.reduce((a, i) => a + i.principal + i.interest, 0n);
+    expect(plan).toBe(s.terms!.instalmentsTotal);
+    expect(s.leftToPay).toBe(plan);
+    expect(s.outstanding.total).toBeLessThan(plan); // principal only so far
+  });
+
+  it('an early payment reduces it straight away, as credit, before the instalment is due', async () => {
+    const fa = await activeLoan();
+    const before = (await lending().statement(fa.id, '2026-12-01')).leftToPay;
+    await pay(fa.accountNumber, 3_138_461n);
+    const s = await lending().statement(fa.id, '2026-12-01');
+    expect(s.credit).toBe(3_138_461n);
+    expect(s.leftToPay).toBe(before - 3_138_461n);
+    // once the due date applies the credit, the figure does not move again
+    await lending().applyCredit(fa.id, 'due', '2026-12-08');
+    expect((await lending().statement(fa.id, '2026-12-08')).leftToPay).toBe(before - 3_138_461n);
+  });
+
+  it('adds fees, never goes below zero', async () => {
+    const fa = await activeLoan();
+    const before = (await lending().statement(fa.id, '2026-12-01')).leftToPay;
+    await lending().chargeFee(fa.id, 'documentation_fee', kobo(500_000n), manager);
+    expect((await lending().statement(fa.id, '2026-12-01')).leftToPay).toBe(before + 500_000n);
+    expect(leftOnPlan([{ owed: 100n }], 0n, 0n, 1_000n)).toBe(0n);
   });
 });

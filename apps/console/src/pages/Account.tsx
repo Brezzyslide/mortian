@@ -19,6 +19,7 @@ export interface Statement {
   isPlaceholderTerms: boolean;
   asOf: string;
   outstanding: { principal: string; interest: string; fees: string; penalty: string; total: string };
+  leftToPay: string;
   credit: string;
   missed: { instalments: number; amount: string; oldestDueDate: string | null; daysOverdue: number };
   next: { dueDate: string; amount: string } | null;
@@ -66,6 +67,7 @@ export function Account() {
           {st.isPlaceholderTerms && <Notice>Approved on placeholder tier terms. Replace tiers with real pricing before launch.</Notice>}
 
           <div className="grid">
+            <Stat k="Left to pay on the plan" v={naira(st.leftToPay)} />
             <Stat k="Total outstanding" v={naira(st.outstanding.total)} />
             <Stat k="Principal" v={naira(st.outstanding.principal)} />
             <Stat k="Interest due" v={naira(st.outstanding.interest)} />
@@ -102,19 +104,19 @@ export function Account() {
             </div>
           )}
 
-          {['applied', 'approved', 'contracted'].includes(st.status) && <DocumentsPanel reference={reference} />}
+          {['applied', 'approved', 'contracted', 'deposit_paid'].includes(st.status) && <DocumentsPanel reference={reference} />}
           {st.status === 'applied' && can('underwriter') && <ApproveForm st={st} onDone={reload} />}
           {['applied', 'approved', 'contracted'].includes(st.status) && <GuarantorsPanel reference={reference} status={st.status} />}
           {st.status !== 'applied' && <ContractsPanel reference={reference} status={st.status} onChanged={reload} />}
           {st.productCode !== 'school_fee_financing' && <AssetPanel reference={reference} status={st.status} onChanged={reload} />}
-          {st.status === 'contracted' && can('manager') && <ActivateForm st={st} onDone={reload} />}
+          {['contracted', 'deposit_paid'].includes(st.status) && can('manager') && <ActivateForm st={st} onDone={reload} />}
           {st.status === 'repossession_review' && can('collections') && <RepossessionForm st={st} onDone={reload} />}
           {st.status === 'repossessed' && can('collections') && <RequestForm st={st} kind="release" onDone={reload} />}
           {['repossession_review', 'repossessed'].includes(st.status) && st.arrears?.cureDeadlinePassed && can('collections', 'manager') && (
             <RequestForm st={st} kind="close" onDone={reload} />
           )}
 
-          {!['applied', 'approved', 'contracted', 'declined', 'withdrawn'].includes(st.status) && <NoticesPanel reference={reference} />}
+          {!['applied', 'approved', 'contracted', 'deposit_paid', 'declined', 'withdrawn'].includes(st.status) && <NoticesPanel reference={reference} />}
 
           <h2>Fees</h2>
           <FeesPanel reference={reference} fees={fees.data?.fees ?? []} onDone={reload} />

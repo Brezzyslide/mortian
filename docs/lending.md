@@ -2,7 +2,11 @@
 
 ## Lifecycle so far
 
-`applied` → **approve on a tier** → `approved` → **contract signed by everyone** → `contracted` → asset assigned + deposit in credit → **activate** → `active` → … → `settled` → papers handed over → `title_transferred`
+`applied` → **approve on a tier** → `approved` → **contract signed by everyone** → `contracted` → **deposit covered by credit** → `deposit_paid` → asset assigned → **activate** → `active` → … → `settled` → papers handed over → `title_transferred`
+
+`contracted` ↔ `deposit_paid` is worked out from the money in credit: it is updated after every payment (including an unmatched payment assigned by finance), after the manager's countersignature (the deposit may be paid before the last signature), and swept by the daily job. A reversed payment takes the account back to `contracted`. Handover is allowed from either status but still checks the deposit is in credit.
+
+**Left to pay.** `outstanding` counts interest only once each instalment falls due, so on a flat-rate loan it shows little more than principal. The statement's `leftToPay` is what the customer pays if they follow the plan: every unpaid instalment, due or not, plus fees and penalties, less credit. The customer app shows `leftToPay`; the console shows both. What an early settlement costs (whether future interest is waived) is not decided yet.
 
 Activation is refused until the contract is fully executed (see [contracts.md](contracts.md)) and, for every product except school fees, until a registered asset is assigned (see [assets.md](assets.md)).
 
