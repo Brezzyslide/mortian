@@ -54,3 +54,11 @@ Closing does not post the asset resale yet. Shortfall or surplus postings come w
 - Penalty continues to accrue during review and while repossessed, and stops at closure.
 - The cure deadline starts when review starts, not when the asset is repossessed.
 - The `in_arrears` state starts on the first day anything is missed; penalty starts only after the grace days.
+
+## Amount to quote
+
+A payment is applied to penalty and fees before instalments. The statement's `missed.amount` is the missed instalments only; `missed.toClear` (equal to the reactivation amount while in arrears) adds penalty and fees. Quote `toClear`: paying only `missed.amount` leaves an instalment part-paid and the account in arrears. The customer app home screen and the console show `toClear`.
+
+## Nightly job and messaging
+
+The scheduled job builds its SMS adapter with the same factory as the API (`createMessaging`), so a real provider applies to arrears notices too. Locally, see `docs/local.md` → test clock.

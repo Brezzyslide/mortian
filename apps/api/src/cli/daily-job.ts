@@ -1,21 +1,31 @@
 /**
  * Daily arrears job, run by the scheduler as a one-off container just after midnight Lagos time.
  * Catches up any missed dates in order. Exits non-zero on failure so the scheduler alarms.
+ *
+ * Builds its messaging and clock exactly as the API does, so a real SMS provider and the local
+ * test clock apply here too. (Locally, sandbox messages from this separate process do not reach
+ * the API's Sandbox SMS inbox: use console → Test clock → Run nightly job to see them.)
  */
-import { SandboxMessaging, SandboxPayouts } from '@project/adapters';
+import { SandboxPayouts } from '@project/adapters';
 import { PayoutService } from '@project/dispatch';
 import { ArrearsService, LendingService } from '@project/finance';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
+import { createMessaging } from '../infra.module.js';
+import { TestClock } from '../test-clock.js';
 
 const config = loadConfig();
 const pool = createPool(config, 3);
-const lending = new LendingService(pool);
-// Swapped for the real SMS adapter when a provider is chosen (same factory as the API).
-const arrears = new ArrearsService(pool, lending, new SandboxMessaging());
-
+const clock = new TestClock(config.TEST_CLOCK_FILE ?? null);
+const now = () => clock.now();
+const messaging = createMessaging(config);
+const lending = new LendingService(pool, now, {
+  requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
+  requireAsset: config.REQUIRE_ASSET_AT_HANDOVER,
+});
+const arrears = new ArrearsService(pool, lending, messaging, now);
 // Same adapters as the API: swapped for the real provider together.
-const payouts = new PayoutService(pool, new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET), new SandboxMessaging());
+const payouts = new PayoutService(pool, new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET), messaging, now);
 
 try {
   const r = await arrears.runDaily();

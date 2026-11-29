@@ -4,7 +4,8 @@
  * AWS). Commands:
  *   pnpm local:setup   one-time: .env with fresh secrets, database, build, admin login, test data
  *   pnpm local         start the API and the three web apps
- *   pnpm local:daily   run the nightly job now (arrears, notices, weekly payouts)
+ *   pnpm local:daily   run the nightly job now (its sandbox SMS is printed, not in the console inbox;
+ *                      to test arrears, use console → Test clock instead)
  *   pnpm local:test    run every check CI runs (build, typecheck, tests, synth) in a separate test database
  *   pnpm local:reset   delete the local database and start again (asks first)
  * Uses Docker for Postgres unless DATABASE_URL in .env points somewhere else.
@@ -85,9 +86,24 @@ function readEnv() {
   );
 }
 
+/** Settings added after a .env was first written: appended if absent, never changing existing lines. */
+function addMissingEnv() {
+  const have = readEnv();
+  const extra = {
+    LOCAL_DOCUMENTS_DIR: join(root, '.local-data', 'documents'),
+    TEST_CLOCK_FILE: join(root, '.local-data', 'test-clock.json'),
+  };
+  const add = Object.entries(extra).filter(([k]) => !(k in have));
+  if (!add.length) return;
+  const text = readFileSync(envFile, 'utf8');
+  writeFileSync(envFile, (text.endsWith('\n') ? text : text + '\n') + add.map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+  say(`Added to .env: ${add.map(([k]) => k).join(', ')}`);
+}
+
 function writeEnvIfMissing() {
   if (existsSync(envFile)) {
     say('.env already exists: keeping it (delete it to generate new secrets).');
+    addMissingEnv();
     return;
   }
   const b64 = () => randomBytes(32).toString('base64');
@@ -106,6 +122,7 @@ COLLECTIONS_PROVIDER=sandbox
 COLLECTIONS_WEBHOOK_SECRET=${randomBytes(32).toString('hex')}
 SIGNING_BASE_URL=http://localhost:${PORTS.sign}/sign/
 LOCAL_DOCUMENTS_DIR=${join(root, '.local-data', 'documents')}
+TEST_CLOCK_FILE=${join(root, '.local-data', 'test-clock.json')}
 `,
     { mode: 0o600 },
   );

@@ -36,7 +36,7 @@ const STATEMENT = {
   outstanding: { principal: '90000000', interest: '10000000', fees: '0', penalty: '500000', total: '100500000' },
   credit: '0',
   leftToPay: '125500000',
-  missed: { instalments: 3, amount: '9415383', oldestDueDate: '2026-11-01', daysOverdue: 22 },
+  missed: { instalments: 3, amount: '9415383', toClear: '9915383', oldestDueDate: '2026-11-01', daysOverdue: 22 },
   next: { dueDate: '2026-11-29', amount: '3138461' },
   paidOffPercent: 30,
   schedule: [
@@ -114,10 +114,33 @@ describe('customer app', () => {
     expect(screen.queryByRole('button', { name: 'Withdraw this application' })).toBeNull();
   });
 
+  it('the home screen quotes what clears the arrears, penalty included, not just the missed instalments', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) =>
+      path === '/me'
+        ? { status: 200, body: ME }
+        : path === '/me/accounts'
+          ? {
+              status: 200,
+              body: {
+                accounts: [
+                  { reference: 'FA-000007', productCode: 'motorcycle_ride_to_own', productName: 'Motorcycle ride-to-own', status: 'in_arrears', outstanding: '125500000', missed: { instalments: 1, amount: '3138461', toClear: '3141599', daysOverdue: 2 }, next: null, paidOffPercent: 2 },
+                ],
+              },
+            }
+          : path === '/me/documents'
+            ? { status: 200, body: { documents: [] } }
+            : undefined;
+    window.history.pushState({}, '', '/app/');
+    render(<App />);
+    expect(await screen.findByText(/Pay ₦31,415.99 to catch up/)).toBeInTheDocument();
+    expect(screen.queryByText(/₦31,384.61/)).toBeNull();
+  });
+
   it('withdraws an application that is still under review', async () => {
     const user = userEvent.setup();
     setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
-    let st = { ...STATEMENT, status: 'applied', arrears: null, schedule: [], missed: { instalments: 0, amount: '0', oldestDueDate: null, daysOverdue: 0 } };
+    let st = { ...STATEMENT, status: 'applied', arrears: null, schedule: [], missed: { instalments: 0, amount: '0', toClear: '0', oldestDueDate: null, daysOverdue: 0 } };
     handler = (path) => {
       if (path === '/me') return { status: 200, body: ME };
       if (path === '/me/accounts/FA-000007') return { status: 200, body: st };
@@ -185,7 +208,7 @@ describe('before handover', () => {
       status: 'contracted',
       arrears: null,
       schedule: [],
-      missed: { instalments: 0, amount: '0', oldestDueDate: null, daysOverdue: 0 },
+      missed: { instalments: 0, amount: '0', toClear: '0', oldestDueDate: null, daysOverdue: 0 },
       terms: { assetPrice: '150000000', deposit: '30000000', financed: '120000000', firstInstalment: '3138461', instalments: 52, frequency: 'weekly', instalmentsTotal: '163199972', totalCost: '193199972', annualInterestBps: 3600, interestMethod: 'flat' },
       deposit: { required: '30000000', paid: '10000000', remaining: '20000000' },
       asset: { description: 'Bajaj Boxer 2026', idKind: 'chassis', identifier: 'MD2A12BZ7LC000111', plateNumber: 'KUJ123AB' },

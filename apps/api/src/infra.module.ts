@@ -1,3 +1,4 @@
+import { TestClock } from './test-clock.js';
 import { join } from 'node:path';
 import { Global, Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { createHash } from 'node:crypto';
@@ -40,15 +41,28 @@ export interface InfraOverrides {
   checkout?: Checkout;
   routes?: Routes;
   payouts?: Payouts;
+  clock?: TestClock;
 }
 
 export const DOCUMENTS = Symbol('DOCUMENTS');
+export const TEST_CLOCK = Symbol('TEST_CLOCK');
 export const KYC_DOCUMENTS = Symbol('KYC_DOCUMENTS');
 
 /**
  * Process-wide infrastructure: config, database pool, provider adapters, domain services.
  * Build with InfraModule.forRoot(config) so tests can supply their own pool and adapters.
  */
+/**
+ * The SMS / messaging adapter for this config. One place, so the API and the nightly job
+ * always send through the same provider (the job used to build its own sandbox).
+ */
+export function createMessaging(config: AppConfig): Messaging {
+  switch (config.MESSAGING_PROVIDER) {
+    case 'sandbox':
+      return new SandboxMessaging();
+  }
+}
+
 @Global()
 @Module({})
 export class InfraModule implements OnApplicationShutdown {
@@ -56,7 +70,9 @@ export class InfraModule implements OnApplicationShutdown {
 
   static forRoot(config: AppConfig, overrides: InfraOverrides = {}) {
     const pool = overrides.pool ?? createPool(config);
-    const messaging = overrides.messaging ?? new SandboxMessaging();
+    const clock = overrides.clock ?? new TestClock(config.TEST_CLOCK_FILE ?? null);
+    const now = () => clock.now();
+    const messaging = overrides.messaging ?? createMessaging(config);
     const collections = overrides.collections ?? new SandboxCollections(config.COLLECTIONS_WEBHOOK_SECRET);
     // Paystack signs every webhook with the one secret key, so checkout shares the collections secret.
     const checkout = overrides.checkout ?? new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET);
@@ -66,7 +82,7 @@ export class InfraModule implements OnApplicationShutdown {
       // A key of its own, derived so no new secret is needed: delivery codes never reuse the OTP pepper directly.
       codePepper: createHash('sha256').update('dispatch-codes:').update(config.AUTH_OTP_PEPPER).digest(),
     });
-    const lending = new LendingService(pool, undefined, {
+    const lending = new LendingService(pool, now, {
       requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
       requireAsset: config.REQUIRE_ASSET_AT_HANDOVER,
     });
@@ -90,7 +106,7 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: CHECKOUT, useValue: checkout },
         { provide: DispatchService, useValue: dispatch },
         { provide: PAYOUTS, useValue: payouts },
-        { provide: PayoutService, useValue: new PayoutService(pool, payouts, messaging) },
+        { provide: PayoutService, useValue: new PayoutService(pool, payouts, messaging, now) },
         {
           provide: IdentityService,
           useValue: new IdentityService(pool, messaging, {
@@ -107,10 +123,11 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: KYC_DOCUMENTS, useValue: kycDocuments },
         { provide: CustomerDocumentService, useValue: new CustomerDocumentService(pool, kycDocuments) },
         { provide: ContractsService, useValue: contracts },
-        { provide: ArrearsService, useValue: new ArrearsService(pool, lending, messaging) },
+        { provide: ArrearsService, useValue: new ArrearsService(pool, lending, messaging, now) },
+        { provide: TEST_CLOCK, useValue: clock },
         { provide: AssetService, useValue: new AssetService(pool) },
       ],
-      exports: [APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, LendingService, ArrearsService, AssetService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
+      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, LendingService, ArrearsService, AssetService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
     };
   }
 

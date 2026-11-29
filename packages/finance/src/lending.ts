@@ -71,7 +71,12 @@ export interface Statement {
    * loan it understates what is left; show this to customers instead.
    */
   readonly leftToPay: Kobo;
-  readonly missed: { instalments: number; amount: Kobo; oldestDueDate: string | null; daysOverdue: number };
+  /**
+   * `amount` is the missed instalments only. `toClear` adds penalty and fees owed: it is the
+   * figure to quote to a customer, because a payment is applied to penalty and fees first, so
+   * paying only `amount` leaves the account in arrears.
+   */
+  readonly missed: { instalments: number; amount: Kobo; toClear: Kobo; oldestDueDate: string | null; daysOverdue: number };
   readonly next: { dueDate: string; amount: Kobo } | null;
   readonly paidOffPercent: number;
   readonly schedule: readonly {
@@ -999,6 +1004,7 @@ export class LendingService {
       missed: {
         instalments: missed.length,
         amount: kobo(missed.reduce((a, s) => a + s.owed, 0n)),
+        toClear: kobo(missed.length ? missed.reduce((a, s) => a + s.owed, 0n) + penalty + fees : 0n),
         oldestDueDate: oldest,
         daysOverdue: oldest ? daysBetween(oldest, asOf) : 0,
       },

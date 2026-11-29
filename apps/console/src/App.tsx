@@ -18,6 +18,7 @@ import { AssetDetail, Assets } from './pages/Assets';
 import { Deliveries, DispatchPricing, Riders } from './pages/Dispatch';
 import { Payouts } from './pages/Payouts';
 import { SandboxInbox } from './pages/SandboxInbox';
+import { TestClock } from './pages/TestClock';
 import { Customer, Customers } from './pages/Customers';
 import { Templates } from './pages/Templates';
 import { Tiers } from './pages/Tiers';
@@ -47,6 +48,7 @@ export const NAV: NavItem[] = [
   { to: '/products', label: 'Products', roles: ['manager'], element: <Products /> },
   { to: '/audit', label: 'Audit log', roles: ['manager'], element: <Audit /> },
   { to: '/sandbox-sms', label: 'Sandbox SMS', roles: ['manager'], element: <SandboxInbox /> },
+  { to: '/test-clock', label: 'Test clock', roles: ['super_admin'], element: <TestClock /> },
   { to: '/staff', label: 'Staff', roles: ['super_admin'], element: <Staff /> },
 ];
 

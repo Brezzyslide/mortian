@@ -7,7 +7,8 @@ import { applyAfterPayment, syncDeposit } from './apply-after-payment.js';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
-import { COLLECTIONS } from '../infra.module.js';
+import { COLLECTIONS, TEST_CLOCK } from '../infra.module.js';
+import type { TestClock } from '../test-clock.js';
 
 const AssignBody = z.object({
   financeAccountReference: z.string().regex(/^FA-\d{6,}$/),
@@ -26,6 +27,7 @@ export class PaymentsAdminController {
     @Inject(CollectionsService) private readonly service: CollectionsService,
     @Inject(COLLECTIONS) private readonly collections: Collections,
     @Inject(LendingService) private readonly lending: LendingService,
+    @Inject(TEST_CLOCK) private readonly clock: TestClock,
   ) {}
 
   @StaffRoles('finance')
@@ -76,7 +78,7 @@ export class PaymentsAdminController {
       reference: b.reference ?? `SIM-${randomUUID()}`,
       accountNumber: b.accountNumber,
       amountKobo: b.amountKobo,
-      paidAt: new Date().toISOString(),
+      paidAt: this.clock.now().toISOString(),
     });
     const r = await this.service.ingestWebhook(raw, headers);
     await applyAfterPayment(this.lending, r);

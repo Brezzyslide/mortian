@@ -554,3 +554,36 @@ describe('customers', () => {
     expect(within(rows[0]!.closest('tr')!).getByText('to review')).toBeInTheDocument();
   });
 });
+
+describe('test clock', () => {
+  function setup(enabled: boolean) {
+    sessionStorage.setItem('console.refresh', 'r');
+    let offset = 0;
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'root', kind: 'staff', mfa: true, roles: ['super_admin'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/dev/clock') return enabled ? { status: 200, body: { today: offset ? '2026-12-07' : '2026-11-30', realToday: '2026-11-30', offsetDays: offset } } : { status: 404, body: { message: 'Not Found' } };
+      if (url === '/v1/admin/dev/clock/advance') {
+        offset += 7;
+        return { status: 200, body: { today: '2026-12-07', realToday: '2026-11-30', offsetDays: offset } };
+      }
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/test-clock');
+    render(<App />);
+  }
+
+  it('shows the test date and moves it forward', async () => {
+    const user = userEvent.setup();
+    setup(true);
+    expect(await screen.findByText('Same as the real date.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+7 days' }));
+    expect(bodies['POST /v1/admin/dev/clock/advance']).toEqual({ days: 7 });
+    expect(await screen.findByText('7 days ahead of the real date (2026-11-30).')).toBeInTheDocument();
+  });
+
+  it('says it is off outside a local run', async () => {
+    setup(false);
+    expect(await screen.findByText(/only exists when running locally/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+7 days' })).toBeNull();
+  });
+});

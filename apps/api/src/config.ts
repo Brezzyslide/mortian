@@ -51,6 +51,8 @@ const schema = z
     KYC_BUCKET: z.string().min(3).optional(),
     /** Development only: keep contract PDFs and uploads as files here instead of in memory. */
     LOCAL_DOCUMENTS_DIR: z.string().min(1).optional(),
+    /** Development only: file holding the test clock's offset in days (see test-clock.ts). */
+    TEST_CLOCK_FILE: z.string().min(1).optional(),
     /** Only tests may turn this off; see LendingService. */
     REQUIRE_SIGNED_CONTRACT: z
       .enum(['true', 'false'])
@@ -75,6 +77,9 @@ const schema = z
     }
     if (c.APP_ENV !== 'development' && c.LOCAL_DOCUMENTS_DIR) {
       ctx.addIssue({ code: 'custom', path: ['LOCAL_DOCUMENTS_DIR'], message: 'development only' });
+    }
+    if (c.APP_ENV !== 'development' && c.TEST_CLOCK_FILE) {
+      ctx.addIssue({ code: 'custom', path: ['TEST_CLOCK_FILE'], message: 'development only' });
     }
     if ((c.APP_ENV === 'production' || c.APP_ENV === 'staging') && !c.KYC_BUCKET) {
       ctx.addIssue({ code: 'custom', path: ['KYC_BUCKET'], message: 'required in staging and production (customer documents)' });
