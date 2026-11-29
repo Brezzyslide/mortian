@@ -275,3 +275,95 @@ describe('the job record', () => {
     await expect(db.pool.query(`DELETE FROM dispatch_job_event`)).rejects.toThrow(/cannot be deleted/);
   });
 });
+
+describe('recovering commission owed from cash jobs', () => {
+  async function owing(amount: bigint) {
+    const rider = await activeRider();
+    const ref = (await svc.rider(rider)).reference;
+    const { postEntry } = await import('@project/ledger');
+    await postEntry(db.pool, {
+      idempotencyKey: `test-debt:${ref}`,
+      source: 'system',
+      actorId: 'test',
+      occurredAt: now,
+      description: 'earlier cash commissions',
+      lines: [
+        { account: dsp.rider(ref), side: 'debit', amount: amount as never },
+        { account: dsp.commission, side: 'credit', amount: amount as never },
+      ],
+    });
+    return { rider, ref };
+  }
+
+  it('a payment link texts the rider; the debt clears only when the payment is confirmed, and cash jobs reopen', async () => {
+    const { rider, ref } = await owing(600_000n);
+    expect((await svc.availableJobs(rider)).cashBlocked).toBe(true);
+    const link = await svc.sendSettlementLink(rider, staff);
+    expect(link.amountKobo).toBe(600_000n);
+    const sms = messaging.sent.find((m) => m.templateId === 'rider_commission_link' && m.vars['reference'] === link.reference)!;
+    expect(sms.vars).toMatchObject({ amount: '₦6,000.00', url: link.payUrl });
+    expect((await svc.riderDebt(rider)).owedKobo).toBe(600_000n); // not before payment
+    await expect(svc.sendSettlementLink(rider, staff)).rejects.toMatchObject({ code: 'link_open' });
+
+    expect(await pay(link.reference, '600000', 'evt-settle-1')).toMatchObject({ outcome: 'settled', reference: link.reference });
+    expect(await pay(link.reference, '600000', 'evt-settle-1')).toMatchObject({ outcome: 'duplicate' });
+    const d = await svc.riderDebt(rider);
+    expect(d.owedKobo).toBe(0n);
+    expect(d.settlements[0]).toMatchObject({ reference: link.reference, status: 'paid', method: 'link' });
+    expect(await accountBalance(db.pool, dsp.rider(ref))).toBe(0n);
+    expect((await svc.availableJobs(rider)).cashBlocked).toBe(false);
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
+
+  it('a wrong amount or a payment to a cancelled link is held for finance, not applied', async () => {
+    const { rider } = await owing(400_000n);
+    const link = await svc.sendSettlementLink(rider, staff, 100_000n);
+    expect(await pay(link.reference, '99999')).toMatchObject({ outcome: 'unmatched' });
+    expect((await svc.riderDebt(rider)).owedKobo).toBe(400_000n);
+    await svc.cancelSettlementLink(link.reference, staff);
+    await expect(svc.cancelSettlementLink(link.reference, staff)).rejects.toMatchObject({ code: 'invalid_status' });
+    expect(await pay(link.reference, '100000')).toMatchObject({ outcome: 'unmatched' });
+    expect((await svc.riderDebt(rider)).owedKobo).toBe(400_000n);
+    // a new link can now be sent
+    expect((await svc.sendSettlementLink(rider, staff)).amountKobo).toBe(400_000n);
+  });
+
+  it('refuses more than is owed, a rider who owes nothing, and staff acting on themselves', async () => {
+    const { rider } = await owing(200_000n);
+    await expect(svc.sendSettlementLink(rider, staff, 200_001n)).rejects.toMatchObject({ code: 'amount_too_high' });
+    await expect(svc.recordOfficeCash(rider, staff, 200_001n, 'RCPT-0001')).rejects.toMatchObject({ code: 'amount_too_high' });
+    await expect(svc.recordOfficeCash(rider, staff, 0n, 'RCPT-0002')).rejects.toMatchObject({ code: 'amount_too_high' });
+    await expect(svc.sendSettlementLink(rider, rider)).rejects.toMatchObject({ code: 'same_person' });
+    const clean = await activeRider();
+    await expect(svc.sendSettlementLink(clean, staff)).rejects.toMatchObject({ code: 'nothing_owed' });
+    await expect(svc.recordOfficeCash(clean, staff, 100n, 'RCPT-0003')).rejects.toMatchObject({ code: 'nothing_owed' });
+  });
+
+  it('cash handed in at the office: recorded against a receipt once, part payments leave the rest owed, records are final', async () => {
+    const { rider, ref } = await owing(700_000n);
+    const st = await svc.recordOfficeCash(rider, staff, 300_000n, 'RCPT-1001');
+    expect(st).toMatchObject({ method: 'office_cash', status: 'paid', amountKobo: 300_000n, receiptNumber: 'RCPT-1001' });
+    expect((await svc.riderDebt(rider)).owedKobo).toBe(400_000n);
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBeGreaterThanOrEqual(300_000n);
+    await expect(svc.recordOfficeCash(rider, staff, 100_000n, 'RCPT-1001')).rejects.toMatchObject({ code: 'receipt_used' });
+    await svc.recordOfficeCash(rider, staff, 400_000n, 'RCPT-1002');
+    expect(await accountBalance(db.pool, dsp.rider(ref))).toBe(0n);
+    await expect(db.pool.query(`UPDATE rider_settlement SET amount_kobo = 1 WHERE reference = $1`, [st.reference])).rejects.toThrow(/final/);
+    await expect(db.pool.query(`DELETE FROM rider_settlement WHERE reference = $1`, [st.reference])).rejects.toThrow();
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
+
+  it('if the payment provider fails to make a link, a new one can be sent', async () => {
+    const failing = new DispatchService(
+      db.pool,
+      new SandboxRoutes(),
+      { info: checkout.info, parseWebhook: () => null, createCharge: async () => { throw new Error('provider down'); } },
+      messaging,
+      { codePepper: randomBytes(32) },
+      clock,
+    );
+    const { rider } = await owing(150_000n);
+    await expect(failing.sendSettlementLink(rider, staff)).rejects.toThrow('provider down');
+    expect((await svc.sendSettlementLink(rider, staff)).amountKobo).toBe(150_000n);
+  });
+});

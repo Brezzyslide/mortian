@@ -39,7 +39,7 @@ export const NAV: NavItem[] = [
   { to: '/arrears', label: 'Arrears', roles: ['collections', 'manager'], element: <Arrears /> },
   { to: '/exceptions', label: 'Payment exceptions', roles: ['finance'], element: <Exceptions /> },
   { to: '/deliveries', label: 'Deliveries', roles: ['dispatch_ops', 'finance', 'manager'], element: <Deliveries /> },
-  { to: '/riders', label: 'Riders', roles: ['dispatch_ops', 'manager'], element: <Riders /> },
+  { to: '/riders', label: 'Riders', roles: ['dispatch_ops', 'finance', 'manager'], element: <Riders /> },
   { to: '/payouts', label: 'Rider payouts', roles: ['finance', 'manager'], element: <Payouts /> },
   { to: '/delivery-pricing', label: 'Delivery pricing', roles: ['dispatch_ops', 'finance', 'manager'], element: <DispatchPricing /> },
   { to: '/assets', label: 'Assets', roles: ['dispatch_ops', 'underwriter', 'collections', 'finance', 'manager'], element: <Assets /> },

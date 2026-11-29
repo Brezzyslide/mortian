@@ -157,3 +157,56 @@ describe('dispatch over HTTP', () => {
     expect((await http.post(`/v1/me/dispatch/jobs/${ref}/cancel`).set(bearer('sender')).send({ reason: 'too late' }).expect(409)).body.error).toBe('invalid_status');
   });
 });
+
+describe('a rider paying back commission owed from cash jobs, over HTTP', () => {
+  let personId: string;
+  let riderRef: string;
+
+  it('staff see what the rider owes', async () => {
+    const me = await http.get('/v1/me/rider').set(bearer('rider')).expect(200);
+    riderRef = me.body.reference;
+    personId = (await http.get('/v1/admin/dispatch/riders?status=active').set(bearer('ops')).expect(200)).body.riders.find((r: { reference: string }) => r.reference === riderRef).personId;
+    // Earlier cash jobs: commission owed well beyond what the rider has earned in the app.
+    const earned = BigInt((await http.get('/v1/rider/earnings').set(bearer('rider')).expect(200)).body.balanceKobo);
+    const { postEntry } = await import('@project/ledger');
+    await postEntry(db.pool, {
+      idempotencyKey: `e2e-debt:${riderRef}`,
+      source: 'system',
+      actorId: 'test',
+      occurredAt: new Date(),
+      description: 'earlier cash commissions',
+      lines: [
+        { account: `dsp:rider:${riderRef}`, side: 'debit', amount: (earned + 900_000n) as never },
+        { account: 'dsp:income:commission', side: 'credit', amount: (earned + 900_000n) as never },
+      ],
+    });
+    const d = await http.get(`/v1/admin/dispatch/riders/${personId}/debt`).set(bearer('ops')).expect(200);
+    expect(d.body).toMatchObject({ riderRef, owedKobo: '900000', settlements: [] });
+    await http.get(`/v1/admin/dispatch/riders/${personId}/debt`).set(bearer('uw')).expect(403);
+    await http.get(`/v1/admin/dispatch/riders/${personId}/debt`).set(bearer('rider')).expect(403);
+  });
+
+  it('a payment link, paid through the (sandbox) checkout, reduces the debt', async () => {
+    await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('ops')).send({ amountKobo: '900001' }).expect(400);
+    const link = await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('ops')).send({ amountKobo: '500000' }).expect(201);
+    expect(link.body).toMatchObject({ amountKobo: '500000', reference: expect.stringMatching(/^RS-\d{6}$/) });
+    expect(messaging.sent.find((m) => m.templateId === 'rider_commission_link')).toMatchObject({ vars: { amount: '₦5,000.00', reference: link.body.reference } });
+    expect((await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('fin')).send({}).expect(409)).body.error).toBe('link_open');
+    await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('ops')).send({ reference: link.body.reference, amountKobo: '500000' }).expect(403);
+    const paid = await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('fin')).send({ reference: link.body.reference, amountKobo: '500000' }).expect(200);
+    expect(paid.body).toMatchObject({ outcome: 'settled', reference: link.body.reference });
+    expect((await http.get(`/v1/admin/dispatch/riders/${personId}/debt`).set(bearer('fin')).expect(200)).body.owedKobo).toBe('400000');
+  });
+
+  it('only finance records cash handed in at the office, once per receipt, never more than owed', async () => {
+    await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('ops')).send({ amountKobo: '100000', receiptNumber: 'RCPT-77' }).expect(403);
+    await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '400001', receiptNumber: 'RCPT-77' }).expect(400);
+    await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '100000', receiptNumber: 'bad receipt!' }).expect(400);
+    const r = await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '400000', receiptNumber: 'RCPT-77' }).expect(201);
+    expect(r.body).toMatchObject({ method: 'office_cash', status: 'paid', receiptNumber: 'RCPT-77' });
+    const d = await http.get(`/v1/admin/dispatch/riders/${personId}/debt`).set(bearer('fin')).expect(200);
+    expect(d.body.owedKobo).toBe('0');
+    expect(d.body.settlements.map((s: { method: string }) => s.method)).toEqual(['office_cash', 'link']);
+    await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '1', receiptNumber: 'RCPT-78' }).expect(409);
+  });
+});

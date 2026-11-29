@@ -37,10 +37,21 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Delivered, in-app | Dr `dsp:prepaid:<job>` / Cr `dsp:rider:<R-ref>` (fare − commission) / Cr `dsp:income:commission` |
 | Delivered, cash | Dr `dsp:rider:<R-ref>` / Cr `dsp:income:commission` (the rider kept the fare and owes the commission) |
 | Paid job cancelled before pickup | Dr `dsp:prepaid:<job>` / Cr `dsp:refund_payable:<job>` |
+| Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
+| Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
 
 A rider's account balance is what they are owed (credit) or owe (debit). A rider owing more than the cash debt limit sees no cash jobs and cannot accept one until it is recovered; in-app jobs remain open to them, and their earnings reduce the debt.
 
 Each payment event posts once (idempotency key = provider event id); a repeat is acknowledged as a duplicate.
+
+### Recovering commission owed
+
+A rider who only takes cash jobs never has in-app earnings to net the debt against. Console → Riders → **Commission owed** shows what they owe (`RS-…` settlements) and offers two ways to pay it:
+
+- **Payment link** (dispatch ops, finance, manager): texts the rider a checkout link for all or part of the debt (`rider_commission_link`). The debt is reduced only when the provider confirms payment. One open link per rider; a link can be cancelled. A payment of the wrong amount, or to a cancelled or paid link, is held in `dsp:suspense:unmatched` for finance. A link paid in full after the debt fell (earnings meanwhile) credits the excess to the rider's earnings.
+- **Cash at the office** (finance only): recorded against the paper receipt number given to the rider. Never more than is owed; a receipt number is used once; staff cannot record for their own rider account.
+
+Settlements are final once paid or cancelled (database trigger). Locally, *Simulate payment (sandbox)* pays an open link (`POST /v1/admin/payments/sandbox/checkout`, which also pays in-app delivery fares by `DJ-…` reference).
 
 ## Payouts
 
@@ -71,7 +82,7 @@ Fees follow Paystack's published Nigerian transfer pricing (₦10 up to ₦5,000
 ## Not yet built
 
 - Paying refunds owed to customers for cancelled paid jobs (the liability is recorded; the transfer is not built).
-- Recovering cash commission a rider owes when they have no in-app earnings (today it waits for future earnings).
+- Banking the office cash (`dsp:cash:office`) and reconciling it to bank deposits.
 - **Customer booking screens** in the app: need address search and a map pin, i.e. a maps provider.
 - **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.

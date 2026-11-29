@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
-import { SandboxCollections, type Collections } from '@project/adapters';
+import { SandboxCheckout, SandboxCollections, type Checkout, type Collections } from '@project/adapters';
+import { DispatchService } from '@project/dispatch';
 import { CollectionsService, LendingService } from '@project/finance';
 import { applyAfterPayment, syncDeposit } from './apply-after-payment.js';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
-import { COLLECTIONS, TEST_CLOCK } from '../infra.module.js';
+import { CHECKOUT, COLLECTIONS, TEST_CLOCK } from '../infra.module.js';
 import type { TestClock } from '../test-clock.js';
 
 const AssignBody = z.object({
@@ -28,6 +29,8 @@ export class PaymentsAdminController {
     @Inject(COLLECTIONS) private readonly collections: Collections,
     @Inject(LendingService) private readonly lending: LendingService,
     @Inject(TEST_CLOCK) private readonly clock: TestClock,
+    @Inject(CHECKOUT) private readonly checkout: Checkout,
+    @Inject(DispatchService) private readonly dispatch: DispatchService,
   ) {}
 
   @StaffRoles('finance')
@@ -83,5 +86,25 @@ export class PaymentsAdminController {
     const r = await this.service.ingestWebhook(raw, headers);
     await applyAfterPayment(this.lending, r);
     return r;
+  }
+
+  /**
+   * Sandbox only: simulates someone completing a checkout link (a delivery paid in the app, or a
+   * rider paying commission owed). Signed and processed exactly like the provider's webhook.
+   * 404 with a real provider.
+   */
+  @StaffRoles('manager', 'finance')
+  @Post('sandbox/checkout')
+  @HttpCode(200)
+  async simulateCheckout(@Body() body: unknown) {
+    if (!(this.checkout instanceof SandboxCheckout)) throw new NotFoundException();
+    const b = parseBody(z.object({ reference: z.string().regex(/^(DJ|RS)-\d{6,}$/), amountKobo: z.string().regex(/^\d{1,18}$/) }), body);
+    const { body: raw, headers } = this.checkout.buildWebhook({
+      reference: b.reference,
+      amountKobo: b.amountKobo,
+      paidAt: this.clock.now().toISOString(),
+      eventId: `SIM-${randomUUID()}`,
+    });
+    return this.dispatch.paymentReceived(raw, headers);
   }
 }

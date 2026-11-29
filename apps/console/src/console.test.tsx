@@ -153,7 +153,7 @@ describe('staff sign-in and navigation', () => {
     render(<App />);
     expect(await screen.findByText('₦3,600,000.00', { selector: '.v' })).toBeInTheDocument();
     const links = within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Rider payouts', 'Delivery pricing', 'Assets']);
+    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets']);
     await waitFor(() => expect(calls.some((c) => c.includes('/admin/lending/approvals'))).toBe(false));
   });
 });
@@ -585,5 +585,52 @@ describe('test clock', () => {
     setup(false);
     expect(await screen.findByText(/only exists when running locally/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+7 days' })).toBeNull();
+  });
+});
+
+describe('commission owed by a rider', () => {
+  function setup(roles: string[], debt: { owedKobo: string; settlements: unknown[] }) {
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'staff1', kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } };
+      if (url.startsWith('/v1/admin/dispatch/riders?'))
+        return { status: 200, body: { riders: [{ personId: 'p1', reference: 'R-00001', fullName: 'Musa Rider', phone: '+2348030000001', kind: 'own_bike', financeReference: null, status: 'active', online: false, licenceAccepted: true, lastSeenAt: null }] } };
+      if (url === '/v1/admin/dispatch/riders/p1/debt') return { status: 200, body: debt };
+      return { status: 201, body: {} };
+    };
+    window.history.pushState({}, '', '/console/riders');
+    render(<App />);
+  }
+
+  it('finance sees the debt, can text a link for part of it and record office cash with a receipt; cannot activate or suspend', async () => {
+    const user = userEvent.setup();
+    setup(['finance'], { owedKobo: '900000', settlements: [] });
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Rider status' }), 'active');
+    await user.click(await screen.findByRole('button', { name: 'Commission owed' }));
+    expect(await screen.findByText(/owes/)).toHaveTextContent('R-00001 owes ₦9,000.00');
+    expect(screen.queryByRole('button', { name: 'Suspend' })).toBeNull();
+    await user.type(screen.getByLabelText(/Send a payment link for/), '5,000');
+    await user.click(screen.getByRole('button', { name: 'Text payment link' }));
+    expect(bodies['POST /v1/admin/dispatch/riders/p1/settlement-link']).toEqual({ amountKobo: '500000' });
+    await user.type(screen.getByLabelText('Cash received at the office (₦)'), '4000');
+    await user.type(screen.getByLabelText('Receipt number'), 'RCPT-0042');
+    await user.click(screen.getByRole('button', { name: 'Record cash' }));
+    expect(bodies['POST /v1/admin/dispatch/riders/p1/office-cash']).toEqual({ amountKobo: '400000', receiptNumber: 'RCPT-0042' });
+  });
+
+  it('dispatch ops can text a link but cannot record cash; an open link can be cancelled', async () => {
+    const user = userEvent.setup();
+    setup(['dispatch_ops'], {
+      owedKobo: '900000',
+      settlements: [{ reference: 'RS-000001', method: 'link', amountKobo: '900000', status: 'awaiting_payment', receiptNumber: null, createdAt: '2026-11-30T09:00:00Z', paidAt: null }],
+    });
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Rider status' }), 'active');
+    await user.click(await screen.findByRole('button', { name: 'Commission owed' }));
+    expect(await screen.findByText(/waiting for payment\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text payment link' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record cash' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Simulate payment (sandbox)' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel link' }));
+    expect(calls).toContain('POST /v1/admin/dispatch/settlements/RS-000001/cancel');
   });
 });
