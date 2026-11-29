@@ -21,7 +21,7 @@ export interface Statement {
   outstanding: { principal: string; interest: string; fees: string; penalty: string; total: string };
   leftToPay: string;
   credit: string;
-  missed: { instalments: number; amount: string; oldestDueDate: string | null; daysOverdue: number };
+  missed: { instalments: number; amount: string; toClear: string; oldestDueDate: string | null; daysOverdue: number };
   next: { dueDate: string; amount: string } | null;
   paidOffPercent: number;
   schedule: { seq: number; dueDate: string; principal: string; interest: string; paid: string; state: string }[];
@@ -83,7 +83,8 @@ export function Account() {
               <h2>Arrears</h2>
               <div className="grid">
                 <Stat k="Missed instalments" v={String(st.missed.instalments)} />
-                <Stat k="Amount missed" v={naira(st.missed.amount)} />
+                <Stat k="Instalments missed" v={naira(st.missed.amount)} />
+                <Stat k="To catch up (quote this)" v={naira(st.missed.toClear)} />
                 <Stat k="Days overdue" v={String(st.missed.daysOverdue)} />
                 {st.arrears && <Stat k="Reactivation amount" v={naira(st.arrears.reactivationAmount)} />}
                 {st.arrears?.reviewStartsOn && <Stat k="Review starts" v={st.arrears.reviewStartsOn} />}

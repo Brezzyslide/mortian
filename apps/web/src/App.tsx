@@ -22,7 +22,7 @@ interface AccountSummary {
   productName: string;
   status: string;
   outstanding: string;
-  missed: { instalments: number; amount: string; daysOverdue: number };
+  missed: { instalments: number; amount: string; toClear: string; daysOverdue: number };
   next: { dueDate: string; amount: string } | null;
   paidOffPercent: number;
 }
@@ -288,7 +288,7 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
             <div className="muted small">{a.reference}</div>
             {a.missed.instalments > 0 && (
               <div className="warn small">
-                Missed {a.missed.instalments} payment{a.missed.instalments > 1 ? 's' : ''}: {naira(a.missed.amount)} ({a.missed.daysOverdue} days overdue)
+                Missed {a.missed.instalments} payment{a.missed.instalments > 1 ? 's' : ''} ({a.missed.daysOverdue} days overdue). Pay {naira(a.missed.toClear)} to catch up.
               </div>
             )}
             {a.next && a.missed.instalments === 0 && (

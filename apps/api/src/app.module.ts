@@ -12,6 +12,7 @@ import { AssetErrorFilter, AssetsController, LendingErrorFilter } from './assets
 import { DispatchController, DispatchErrorFilter } from './dispatch/dispatch.controller.js';
 import { PayoutErrorFilter, PayoutsController } from './dispatch/payouts.controller.js';
 import { CustomersController } from './customers/customers.controller.js';
+import { TestClockController } from './dev/test-clock.controller.js';
 import { DocumentErrorFilter, DocumentsController } from './documents/documents.controller.js';
 import { ContractErrorFilter, ContractsAdminController, SigningController } from './contracts/contracts.controller.js';
 import { InfraModule, type InfraOverrides } from './infra.module.js';
@@ -35,6 +36,7 @@ export class AppModule {
         AssetsController,
         DocumentsController,
         CustomersController,
+        TestClockController,
         DispatchController,
         PayoutsController,
         HealthController,
