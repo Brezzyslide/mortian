@@ -275,7 +275,7 @@ export class AssetService {
         )
       ).rows[0];
       if (!fa) throw new AssetError('not_found', 'Account not found');
-      if (!['approved', 'contracted'].includes(fa.status)) throw new AssetError('invalid_status', `Account is ${fa.status}; assign after approval and before handover`);
+      if (!['approved', 'contracted', 'deposit_paid'].includes(fa.status)) throw new AssetError('invalid_status', `Account is ${fa.status}; assign after approval and before handover`);
       if (await accountAssetTx(tx, fa.id)) throw new AssetError('account_has_asset', 'This account already has an asset');
       const a = (await tx.query<{ id: string; kind: AssetKind; status: AssetStatus; location: string }>('SELECT id, kind, status, location FROM asset WHERE id = $1 FOR UPDATE', [assetId])).rows[0];
       if (!a) throw new AssetError('not_found');

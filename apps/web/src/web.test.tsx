@@ -35,6 +35,7 @@ const STATEMENT = {
   isPlaceholderTerms: false,
   outstanding: { principal: '90000000', interest: '10000000', fees: '0', penalty: '500000', total: '100500000' },
   credit: '0',
+  leftToPay: '125500000',
   missed: { instalments: 3, amount: '9415383', oldestDueDate: '2026-11-01', daysOverdue: 22 },
   next: { dueDate: '2026-11-29', amount: '3138461' },
   paidOffPercent: 30,
@@ -108,6 +109,8 @@ describe('customer app', () => {
     expect(alert).toHaveTextContent('by 2026-12-07');
     expect(screen.getByText('At risk')).toBeInTheDocument();
     expect(screen.getByText('9900000007')).toBeInTheDocument();
+    // the whole plan still to pay, not only what has fallen due
+    expect(screen.getByText('Left to pay').nextElementSibling).toHaveTextContent('₦1,255,000.00');
     expect(screen.queryByRole('button', { name: 'Withdraw this application' })).toBeNull();
   });
 

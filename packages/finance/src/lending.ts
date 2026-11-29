@@ -64,6 +64,13 @@ export interface Statement {
   readonly asOf: string;
   readonly outstanding: { principal: Kobo; interest: Kobo; fees: Kobo; penalty: Kobo; total: Kobo };
   readonly credit: Kobo;
+  /**
+   * What the customer still pays if they follow the plan: every unpaid instalment (principal
+   * and interest, including instalments not yet due), plus fees and penalties owed, less money
+   * already in credit. `outstanding` only counts interest once it falls due, so on a flat-rate
+   * loan it understates what is left; show this to customers instead.
+   */
+  readonly leftToPay: Kobo;
   readonly missed: { instalments: number; amount: Kobo; oldestDueDate: string | null; daysOverdue: number };
   readonly next: { dueDate: string; amount: Kobo } | null;
   readonly paidOffPercent: number;
@@ -273,6 +280,49 @@ export class LendingService {
   // ---------------- Activation ----------------
 
   /**
+   * Moves a signed account to 'deposit_paid' once the money in credit covers the deposit, and
+   * back to 'contracted' if it no longer does (a payment reassigned or reversed). Called after
+   * every payment is posted and by the daily job; safe to call any number of times.
+   */
+  async syncDepositStatus(financeAccountId: string): Promise<'contracted' | 'deposit_paid' | null> {
+    return inTx(this.pool, async (tx) => {
+      const fa = await lockAccount(tx, financeAccountId);
+      if (!['contracted', 'deposit_paid'].includes(fa.status) || !fa.current_snapshot_id) return null;
+      const deposit = depositOf(await snapshotTerms(tx, fa.current_snapshot_id));
+      const next = (await creditOf(tx, fa.reference)) >= deposit ? 'deposit_paid' : 'contracted';
+      if (next !== fa.status) {
+        await tx.query('UPDATE finance_account SET status = $2 WHERE id = $1', [fa.id, next]);
+        await recordAudit(tx, {
+          actorId: null,
+          actorKind: 'system',
+          action: next === 'deposit_paid' ? 'lending.deposit_paid' : 'lending.deposit_short',
+          subjectType: 'finance_account',
+          subjectId: fa.id,
+          details: { deposit: deposit.toString() },
+        });
+      }
+      return next;
+    });
+  }
+
+  async accountByReference(reference: string): Promise<{ id: string } | null> {
+    const { rows } = await this.pool.query<{ id: string }>('SELECT id FROM finance_account WHERE reference = $1', [reference]);
+    return rows[0] ?? null;
+  }
+
+  /** Daily sweep: catches any payment whose post-payment sync did not run. */
+  async syncAllDepositStatuses(): Promise<number> {
+    const { rows } = await this.pool.query<{ id: string }>(`SELECT id FROM finance_account WHERE status IN ('contracted', 'deposit_paid')`);
+    let changed = 0;
+    for (const r of rows) {
+      const before = (await this.pool.query<{ status: string }>('SELECT status FROM finance_account WHERE id = $1', [r.id])).rows[0]!.status;
+      const after = await this.syncDepositStatus(r.id);
+      if (after && after !== before) changed++;
+    }
+    return changed;
+  }
+
+  /**
    * Hands over the asset: applies the deposit from credit, books the financed principal,
    * and generates the schedule from the frozen snapshot. The deposit must already be in credit.
    * Requires a fully signed contract (status 'contracted') unless the service was built for tests without one.
@@ -280,7 +330,7 @@ export class LendingService {
   async activate(financeAccountId: string, actorId: string, startDate: string = this.today()) {
     return inTx(this.pool, async (tx) => {
       const fa = await lockAccount(tx, financeAccountId);
-      const allowed = this.requireSignedContract ? ['contracted'] : ['approved', 'contracted'];
+      const allowed = this.requireSignedContract ? ['contracted', 'deposit_paid'] : ['approved', 'contracted', 'deposit_paid'];
       if (!allowed.includes(fa.status) || !fa.current_snapshot_id) {
         throw new LendingError(
           'invalid_status',
@@ -355,7 +405,7 @@ export class LendingService {
   async applyCredit(financeAccountId: string, trigger: string, asOf: string = this.today()) {
     return inTx(this.pool, async (tx) => {
       const fa = await lockAccount(tx, financeAccountId);
-      if (!fa.current_snapshot_id || ['applied', 'approved', 'contracted', 'declined', 'withdrawn'].includes(fa.status)) {
+      if (!fa.current_snapshot_id || ['applied', 'approved', 'contracted', 'deposit_paid', 'declined', 'withdrawn'].includes(fa.status)) {
         return { allocated: 0n, remainingCredit: await creditOf(tx, fa.reference) };
       }
       await this.accrueDueInterest(tx, fa, asOf);
@@ -920,7 +970,7 @@ export class LendingService {
         annualInterestBps: termSet.annualInterestBps,
         interestMethod: termSet.interestMethod,
       };
-      if (['approved', 'contracted'].includes(fa.status)) {
+      if (['approved', 'contracted', 'deposit_paid'].includes(fa.status)) {
         const paid = credit < required ? credit : required;
         deposit = { required: kobo(required), paid: kobo(paid), remaining: kobo(required - paid) };
       }
@@ -945,6 +995,7 @@ export class LendingService {
         total: kobo(principal + interest + fees + penalty),
       },
       credit: kobo(credit),
+      leftToPay: kobo(leftOnPlan(schedule, fees, penalty, credit)),
       missed: {
         instalments: missed.length,
         amount: kobo(missed.reduce((a, s) => a + s.owed, 0n)),
@@ -1038,6 +1089,12 @@ async function snapshotTerms(tx: Queryable, snapshotId: string): Promise<TermSet
 }
 
 /** Credit = suspense balance. Suspense is a liability, so its credit balance is the customer's money. */
+/** Unpaid instalments (due or not) + fees + penalty − credit, never below zero. */
+export function leftOnPlan(schedule: readonly { owed: bigint }[], fees: bigint, penalty: bigint, credit: bigint): bigint {
+  const left = schedule.reduce((a, s) => a + s.owed, 0n) + fees + penalty - credit;
+  return left > 0n ? left : 0n;
+}
+
 async function creditOf(db: Queryable, reference: string): Promise<bigint> {
   return -(await accountBalance(db, acct.suspense(reference)));
 }

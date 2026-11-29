@@ -163,6 +163,8 @@ export class ArrearsService {
         if (gap > maxCatchUpDays) {
           throw new Error(`Daily job is ${gap} days behind (from ${from}); run catch-up in batches with an explicit maxCatchUpDays`);
         }
+        // Deposits first: a payment whose post-payment update failed is caught here.
+        await this.lending.syncAllDepositStatuses();
         const dates: string[] = [];
         for (let d = from; d <= asOf; d = addPeriods(d, 'daily', 1)) {
           await client.query(

@@ -22,7 +22,7 @@ export function Applications() {
       title="Applications"
       actions={
         <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-          {['applied', 'approved', 'contracted', 'active', 'settled', 'declined'].map((s) => (
+          {['applied', 'approved', 'contracted', 'deposit_paid', 'active', 'settled', 'declined'].map((s) => (
             <option key={s} value={s}>
               {STATUS_LABEL[s]}
             </option>

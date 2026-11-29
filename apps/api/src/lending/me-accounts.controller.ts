@@ -153,7 +153,7 @@ export class MeAccountsController {
         productCode: r.product_code,
         productName: PRODUCT_INFO[r.product_code as keyof typeof PRODUCT_INFO]?.name ?? r.product_code,
         status: r.status,
-        outstanding: s.outstanding.total,
+        outstanding: s.leftToPay,
         missed: s.missed,
         next: s.next,
         paidOffPercent: s.paidOffPercent,

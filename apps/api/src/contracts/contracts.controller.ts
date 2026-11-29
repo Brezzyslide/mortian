@@ -20,6 +20,8 @@ import {
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import pg from 'pg';
+import { LendingService } from '@project/finance';
+import { syncDeposit } from '../payments/apply-after-payment.js';
 import type { DocumentStore } from '@project/adapters';
 import { ContractError, ContractsService } from '@project/contracts';
 import type { AccessClaims } from '@project/identity';
@@ -63,6 +65,7 @@ export class ContractsAdminController {
     @Inject(ContractsService) private readonly contracts: ContractsService,
     @Inject(DOCUMENTS) private readonly documents: DocumentStore,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject(LendingService) private readonly lending: LendingService,
   ) {}
 
   private async accountId(reference: string) {
@@ -145,7 +148,11 @@ export class ContractsAdminController {
   @HttpCode(200)
   async countersign(@Param('id') id: string, @Auth() auth: AccessClaims, @Req() req: Request) {
     const name = (await this.pool.query<{ full_name: string | null; email: string }>('SELECT full_name, email FROM person WHERE id = $1', [auth.sub])).rows[0]!;
-    return this.contracts.countersign(id, auth.sub, name.full_name ?? name.email, requestContext(req));
+    const done = await this.contracts.countersign(id, auth.sub, name.full_name ?? name.email, requestContext(req));
+    // The deposit may already have been paid before the last signature.
+    const fa = (await this.pool.query<{ finance_account_id: string }>('SELECT finance_account_id FROM contract WHERE id = $1', [id])).rows[0];
+    if (fa) await syncDeposit(this.lending, fa.finance_account_id);
+    return done;
   }
 
   @StaffRoles('manager')
