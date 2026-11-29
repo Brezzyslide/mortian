@@ -13,6 +13,8 @@ export const dsp = {
   rider: (riderRef: string) => `dsp:rider:${riderRef}`,
   commission: 'dsp:income:commission',
   refund: (jobRef: string) => `dsp:refund_payable:${jobRef}`,
+  /** Cash riders hand in at the office, held until finance banks it. */
+  officeCash: 'dsp:cash:office',
 };
 
 export class DispatchError extends Error {
@@ -37,7 +39,11 @@ export class DispatchError extends Error {
       | 'code_invalid'
       | 'code_locked'
       | 'own_job'
-      | 'same_person',
+      | 'same_person'
+      | 'nothing_owed'
+      | 'amount_too_high'
+      | 'link_open'
+      | 'receipt_used',
     message?: string,
   ) {
     super(message ?? code);
@@ -108,6 +114,33 @@ async function inTx<T>(pool: PoolLike, fn: (tx: Queryable) => Promise<T>): Promi
     client.release();
   }
 }
+
+
+interface SettlementRow {
+  id: string;
+  reference: string;
+  person_id: string;
+  method: 'link' | 'office_cash';
+  amount_kobo: string;
+  status: 'awaiting_payment' | 'paid' | 'cancelled';
+  payment_reference: string | null;
+  receipt_number: string | null;
+  created_by: string;
+  created_at: Date;
+  paid_at: Date | null;
+  cancelled_at: Date | null;
+}
+
+const settlementView = (r: SettlementRow) => ({
+  reference: r.reference,
+  method: r.method,
+  amountKobo: BigInt(r.amount_kobo),
+  status: r.status,
+  receiptNumber: r.receipt_number,
+  createdAt: r.created_at,
+  paidAt: r.paid_at,
+  cancelledAt: r.cancelled_at,
+});
 
 export class DispatchService {
   constructor(
@@ -378,7 +411,28 @@ export class DispatchService {
       // The same event delivered again: already posted, nothing to do.
       const key = `dsp-charge:${provider}:${paid.providerEventId}`;
       if ((await tx.query('SELECT 1 FROM ledger_entry WHERE idempotency_key = $1', [key])).rows[0]) return { outcome: 'duplicate' as const };
-      if (!job) return unmatched('no such job');
+      if (!job) {
+        const st = (await tx.query<SettlementRow>('SELECT * FROM rider_settlement WHERE payment_reference = $1 FOR UPDATE', [paid.reference])).rows[0];
+        if (!st) return unmatched('no such job or settlement');
+        if (st.status !== 'awaiting_payment') return unmatched(`settlement is ${st.status}`);
+        if (BigInt(st.amount_kobo) !== paid.amount) return unmatched(`amount ${paid.amount} does not match settlement ${st.amount_kobo}`);
+        const riderRef = (await tx.query<{ reference: string }>('SELECT reference FROM rider WHERE person_id = $1', [st.person_id])).rows[0]!.reference;
+        // Paid in full even if their debt fell meanwhile: any excess becomes earnings and is paid out.
+        const { entryId } = await postEntryInTx(tx, {
+          idempotencyKey: key,
+          source: 'webhook',
+          actorId: `checkout:${provider}`,
+          occurredAt: paid.paidAt,
+          description: `Rider ${riderRef} paid commission owed (${st.reference})`,
+          lines: [
+            { account: dsp.clearing(provider), side: 'debit', amount: paid.amount },
+            { account: dsp.rider(riderRef), side: 'credit', amount: paid.amount },
+          ],
+        });
+        await tx.query(`UPDATE rider_settlement SET status = 'paid', paid_entry_id = $2, paid_at = $3 WHERE id = $1`, [st.id, entryId, paid.paidAt]);
+        await recordAudit(tx, { actorId: null, actorKind: 'system', action: 'dispatch.settlement_paid', subjectType: 'rider_settlement', subjectId: st.reference, details: { amountKobo: paid.amount.toString() } });
+        return { outcome: 'settled' as const, reference: st.reference };
+      }
       // A different payment for a job that is already paid (or cancelled) is held for finance.
       if (job.status !== 'awaiting_payment') return unmatched(`job is ${job.status}`);
       if (BigInt(job.fare_kobo) !== paid.amount) return unmatched(`amount ${paid.amount} does not match fare ${job.fare_kobo}`);
@@ -397,6 +451,108 @@ export class DispatchService {
       await tx.query(`UPDATE dispatch_job SET status = 'searching', paid_entry_id = $2 WHERE id = $1`, [job.id, entryId]);
       await this.event(tx, job.id, 'paid', null, null, { amountKobo: paid.amount.toString() });
       return { outcome: 'paid' as const, reference: job.reference };
+    });
+  }
+
+
+  // ---------------- commission owed from cash jobs ----------------
+
+  /** What a rider owes from cash deliveries (0 when they are owed money), and their open link if any. */
+  async riderDebt(personId: string) {
+    const r = (await this.pool.query<{ reference: string }>('SELECT reference FROM rider WHERE person_id = $1', [personId])).rows[0];
+    if (!r) throw new DispatchError('not_a_rider');
+    const owedKobo = await this.cashDebt(this.pool, r.reference);
+    const settlements = (
+      await this.pool.query<SettlementRow>('SELECT * FROM rider_settlement WHERE person_id = $1 ORDER BY created_at DESC LIMIT 20', [personId])
+    ).rows.map(settlementView);
+    return { riderRef: r.reference, owedKobo, settlements };
+  }
+
+  /**
+   * Texts the rider a link to pay what they owe (or part of it). The debt is reduced when the
+   * provider confirms payment, never before. One open link at a time.
+   */
+  async sendSettlementLink(personId: string, staffId: string, amountKobo?: bigint) {
+    if (personId === staffId) throw new DispatchError('same_person', 'Staff cannot act on their own rider account');
+    const { riderRef, owedKobo } = await this.riderDebt(personId);
+    if (owedKobo === 0n) throw new DispatchError('nothing_owed', 'This rider owes nothing');
+    const amount = amountKobo ?? owedKobo;
+    if (amount <= 0n) throw new DispatchError('amount_too_high', 'Enter an amount above zero');
+    if (amount > owedKobo) throw new DispatchError('amount_too_high', `The rider owes ${formatNaira(kobo(owedKobo))}`);
+    let st: SettlementRow;
+    try {
+      st = (
+        await this.pool.query<SettlementRow>(
+          `INSERT INTO rider_settlement (person_id, method, amount_kobo, status, created_by, created_at)
+           VALUES ($1, 'link', $2, 'awaiting_payment', $3, $4) RETURNING *`,
+          [personId, amount.toString(), staffId, this.clock()],
+        )
+      ).rows[0]!;
+    } catch (e) {
+      if ((e as { constraint?: string }).constraint === 'rider_settlement_one_open_link') {
+        throw new DispatchError('link_open', 'This rider already has an unpaid link. Cancel it first to send a new one.');
+      }
+      throw e;
+    }
+    const phone = (await this.pool.query<{ phone: string }>('SELECT phone FROM person WHERE id = $1', [personId])).rows[0]!.phone;
+    let charge;
+    try {
+      charge = await this.checkout.createCharge({ reference: st.reference, amount: kobo(amount), customerPhone: phone, description: `Commission owed ${riderRef}` });
+    } catch (e) {
+      // No link was made: release the slot so staff can try again.
+      await this.pool.query(`UPDATE rider_settlement SET status = 'cancelled', cancelled_at = $2 WHERE id = $1`, [st.id, this.clock()]);
+      throw e;
+    }
+    await this.pool.query('UPDATE rider_settlement SET payment_reference = $2 WHERE id = $1', [st.id, charge.reference]);
+    await this.messaging.send('sms', phone, 'rider_commission_link', { amount: formatNaira(kobo(amount)), url: charge.payUrl, reference: st.reference });
+    await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.settlement_link_sent', subjectType: 'rider_settlement', subjectId: st.reference, details: { amountKobo: amount.toString() } });
+    return { reference: st.reference, amountKobo: amount, payUrl: charge.payUrl };
+  }
+
+  async cancelSettlementLink(reference: string, staffId: string) {
+    const { rows } = await this.pool.query<{ reference: string }>(
+      `UPDATE rider_settlement SET status = 'cancelled', cancelled_at = $2 WHERE reference = $1 AND status = 'awaiting_payment' RETURNING reference`,
+      [reference, this.clock()],
+    );
+    if (!rows[0]) throw new DispatchError('invalid_status', 'Only an unpaid link can be cancelled');
+    await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.settlement_link_cancelled', subjectType: 'rider_settlement', subjectId: reference });
+  }
+
+  /** Finance records cash a rider handed in at the office, against the paper receipt given to them. */
+  async recordOfficeCash(personId: string, staffId: string, amountKobo: bigint, receiptNumber: string) {
+    if (personId === staffId) throw new DispatchError('same_person', 'Staff cannot record cash for their own rider account');
+    if (amountKobo <= 0n) throw new DispatchError('amount_too_high', 'Enter an amount above zero');
+    return inTx(this.pool, async (tx) => {
+      const r = (await tx.query<{ reference: string }>('SELECT reference FROM rider WHERE person_id = $1 FOR UPDATE', [personId])).rows[0];
+      if (!r) throw new DispatchError('not_a_rider');
+      const owed = await this.cashDebt(tx, r.reference);
+      if (owed === 0n) throw new DispatchError('nothing_owed', 'This rider owes nothing');
+      // Never take more cash than is owed: the rest would have to be handed back.
+      if (amountKobo > owed) throw new DispatchError('amount_too_high', `The rider owes ${formatNaira(kobo(owed))}`);
+      if ((await tx.query('SELECT 1 FROM rider_settlement WHERE receipt_number = $1', [receiptNumber])).rows[0]) {
+        throw new DispatchError('receipt_used', `Receipt ${receiptNumber} is already recorded`);
+      }
+      const id = randomUUID();
+      const { entryId } = await postEntryInTx(tx, {
+        idempotencyKey: `rider-cash:${receiptNumber}`,
+        source: 'admin',
+        actorId: staffId,
+        occurredAt: this.clock(),
+        description: `Rider ${r.reference} paid commission owed in cash, receipt ${receiptNumber}`,
+        lines: [
+          { account: dsp.officeCash, side: 'debit', amount: kobo(amountKobo) },
+          { account: dsp.rider(r.reference), side: 'credit', amount: kobo(amountKobo) },
+        ],
+      });
+      const st = (
+        await tx.query<SettlementRow>(
+          `INSERT INTO rider_settlement (id, person_id, method, amount_kobo, status, receipt_number, created_by, paid_entry_id, created_at, paid_at)
+           VALUES ($1, $2, 'office_cash', $3, 'paid', $4, $5, $6, $7, $7) RETURNING *`,
+          [id, personId, amountKobo.toString(), receiptNumber, staffId, entryId, this.clock()],
+        )
+      ).rows[0]!;
+      await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: 'dispatch.settlement_cash_recorded', subjectType: 'rider_settlement', subjectId: st.reference, details: { amountKobo: amountKobo.toString(), receiptNumber } });
+      return settlementView(st);
     });
   }
 

@@ -16,6 +16,7 @@ const STATUS: Partial<Record<DispatchError['code'], number>> = {
   code_locked: HttpStatus.LOCKED,
   same_person: HttpStatus.FORBIDDEN,
   own_job: HttpStatus.FORBIDDEN,
+  amount_too_high: HttpStatus.BAD_REQUEST,
 };
 
 @Catch(DispatchError)
@@ -42,6 +43,11 @@ const Apply = z.union([
 ]);
 const Online = z.object({ online: z.boolean(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() });
 const Code = z.object({ code: z.string().regex(/^\d{6}$/), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+const SettlementLink = z.object({ amountKobo: z.string().regex(/^\d{1,18}$/).transform((x) => BigInt(x)).optional() });
+const OfficeCash = z.object({
+  amountKobo: z.string().regex(/^\d{1,18}$/).transform((x) => BigInt(x)),
+  receiptNumber: z.string().trim().regex(/^[A-Za-z0-9/_-]{3,40}$/, 'Receipt numbers are 3 to 40 letters, digits, / _ or -'),
+});
 const Decision = z.object({ decision: z.enum(['active', 'suspended']), note: z.string().trim().min(3).max(300) });
 const Kobo = z.string().regex(/^\d{1,18}$/).transform((s) => BigInt(s));
 const Pricing = z.object({
@@ -155,7 +161,7 @@ export class DispatchController {
   }
 
   // ----- staff -----
-  @StaffRoles('dispatch_ops', 'manager')
+  @StaffRoles('dispatch_ops', 'finance', 'manager')
   @Get('admin/dispatch/riders')
   async riders(@Query('status') status?: string) {
     return { riders: await this.svc.riders(status ? parseBody(z.enum(['pending', 'active', 'suspended']), status) : undefined) };
@@ -167,6 +173,37 @@ export class DispatchController {
   async decide(@Param('personId') personId: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     const b = parseBody(Decision, body);
     await this.svc.decideRider(parseBody(z.uuid(), personId), auth.sub, b.decision, b.note);
+  }
+
+  /** Commission a rider owes from cash deliveries, and how it has been paid back. */
+  @StaffRoles('dispatch_ops', 'finance', 'manager')
+  @Get('admin/dispatch/riders/:personId/debt')
+  async debt(@Param('personId') personId: string) {
+    return this.svc.riderDebt(parseBody(z.uuid(), personId));
+  }
+
+  @StaffRoles('dispatch_ops', 'finance', 'manager')
+  @Post('admin/dispatch/riders/:personId/settlement-link')
+  @HttpCode(201)
+  async settlementLink(@Param('personId') personId: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(SettlementLink, body);
+    return this.svc.sendSettlementLink(parseBody(z.uuid(), personId), auth.sub, b.amountKobo);
+  }
+
+  @StaffRoles('dispatch_ops', 'finance', 'manager')
+  @Post('admin/dispatch/settlements/:ref/cancel')
+  @HttpCode(204)
+  async cancelSettlement(@Param('ref') ref: string, @Auth() auth: AccessClaims) {
+    await this.svc.cancelSettlementLink(parseBody(z.string().regex(/^RS-\d{6,}$/), ref), auth.sub);
+  }
+
+  /** Finance only: cash handed in at the office, against the receipt given to the rider. */
+  @StaffRoles('finance')
+  @Post('admin/dispatch/riders/:personId/office-cash')
+  @HttpCode(201)
+  async officeCash(@Param('personId') personId: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(OfficeCash, body);
+    return this.svc.recordOfficeCash(parseBody(z.uuid(), personId), auth.sub, b.amountKobo, b.receiptNumber);
   }
 
   @StaffRoles('dispatch_ops', 'manager', 'finance')

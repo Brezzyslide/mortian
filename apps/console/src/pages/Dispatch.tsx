@@ -62,39 +62,184 @@ export function Riders() {
 }
 
 function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
+  const { can } = useAuth();
   const [note, setNote] = useState('');
+  const [open, setOpen] = useState(false);
   const action = useAction();
   const decide = (decision: 'active' | 'suspended') =>
     action.run(() => api(`/admin/dispatch/riders/${r.personId}/decision`, { body: { decision, note } })).then((ok) => ok && (setNote(''), onDone()));
+  const canDecide = can('dispatch_ops', 'manager');
   return (
-    <tr>
-      <td>
-        {r.fullName ?? '—'} <span className="muted">{r.reference}</span>
-        <div className="muted">{r.phone}</div>
-      </td>
-      <td>{r.kind === 'financed' ? `Financed (${r.financeReference})` : 'Own bike'}</td>
-      <td>{r.licenceAccepted ? <span className="badge good">accepted</span> : <span className="badge warn">not yet</span>}</td>
-      <td>
-        <span className={`badge ${RIDER_TONE[r.status]}`}>{r.status}</span> {r.online && <span className="badge good">online</span>}
-      </td>
-      <td>{dateTime(r.lastSeenAt)}</td>
-      <td>
-        <div className="row">
-          <input aria-label={`Note for ${r.reference}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" style={{ width: 140 }} />
-          {r.status !== 'active' && (
-            <button disabled={action.busy || !r.licenceAccepted || note.trim().length < 3} onClick={() => void decide('active')}>
-              Activate
-            </button>
+    <>
+      <tr>
+        <td>
+          {r.fullName ?? '—'} <span className="muted">{r.reference}</span>
+          <div className="muted">{r.phone}</div>
+        </td>
+        <td>{r.kind === 'financed' ? `Financed (${r.financeReference})` : 'Own bike'}</td>
+        <td>{r.licenceAccepted ? <span className="badge good">accepted</span> : <span className="badge warn">not yet</span>}</td>
+        <td>
+          <span className={`badge ${RIDER_TONE[r.status]}`}>{r.status}</span> {r.online && <span className="badge good">online</span>}
+        </td>
+        <td>{dateTime(r.lastSeenAt)}</td>
+        <td>
+          <div className="row">
+            {canDecide && (
+              <>
+                <input aria-label={`Note for ${r.reference}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" style={{ width: 140 }} />
+                {r.status !== 'active' && (
+                  <button disabled={action.busy || !r.licenceAccepted || note.trim().length < 3} onClick={() => void decide('active')}>
+                    Activate
+                  </button>
+                )}
+                {r.status !== 'suspended' && (
+                  <button className="danger" disabled={action.busy || note.trim().length < 3} onClick={() => void decide('suspended')}>
+                    Suspend
+                  </button>
+                )}
+              </>
+            )}
+            {r.status !== 'pending' && (
+              <button className="secondary" onClick={() => setOpen(!open)}>
+                {open ? 'Close' : 'Commission owed'}
+              </button>
+            )}
+          </div>
+          <ErrorBox error={action.error} />
+        </td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={6}>
+            <CommissionPanel personId={r.personId} riderRef={r.reference} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+interface Settlement {
+  reference: string;
+  method: 'link' | 'office_cash';
+  amountKobo: string;
+  status: 'awaiting_payment' | 'paid' | 'cancelled';
+  receiptNumber: string | null;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+const SETTLEMENT_STATUS = { awaiting_payment: ['waiting for payment', 'warn'], paid: ['paid', 'good'], cancelled: ['cancelled', 'neutral'] } as const;
+
+/**
+ * What a rider owes from cash deliveries (they keep the whole fare and owe our commission) and the
+ * two ways to pay it back: a payment link texted to them, or cash at the office (finance only).
+ */
+function CommissionPanel({ personId, riderRef }: { personId: string; riderRef: string }) {
+  const { can } = useAuth();
+  const { data, error, reload } = useLoad(
+    () => api<{ owedKobo: string; settlements: Settlement[] }>(`/admin/dispatch/riders/${personId}/debt`),
+    [personId],
+  );
+  const [linkAmount, setLinkAmount] = useState('');
+  const [cash, setCash] = useState('');
+  const [receipt, setReceipt] = useState('');
+  const action = useAction();
+  const run = (fn: () => Promise<unknown>) => action.run(fn).then((ok) => ok && (setLinkAmount(''), setCash(''), setReceipt(''), reload()));
+  const open = data?.settlements.find((x) => x.status === 'awaiting_payment');
+  const owes = data && BigInt(data.owedKobo) > 0n;
+
+  return (
+    <div className="panel" style={{ margin: 0 }}>
+      <ErrorBox error={error} />
+      {data && (
+        <>
+          <p style={{ marginTop: 0 }}>
+            {riderRef} owes <strong>{naira(data.owedKobo)}</strong> in commission from cash deliveries.
+            {!owes && ' Nothing to recover.'}
+          </p>
+          {owes && !open && (
+            <div className="row">
+              <label>
+                Send a payment link for (₦, blank = all of it)
+                <input value={linkAmount} onChange={(e) => setLinkAmount(e.target.value)} placeholder={naira(data.owedKobo)} />
+              </label>
+              <button
+                disabled={action.busy}
+                onClick={() => void run(() => api(`/admin/dispatch/riders/${personId}/settlement-link`, { body: linkAmount.trim() ? { amountKobo: toKobo(linkAmount) } : {} }))}
+              >
+                Text payment link
+              </button>
+            </div>
           )}
-          {r.status !== 'suspended' && (
-            <button className="danger" disabled={action.busy || note.trim().length < 3} onClick={() => void decide('suspended')}>
-              Suspend
-            </button>
+          {open && (
+            <div className="row">
+              <span>
+                Link {open.reference} for {naira(open.amountKobo)} sent {dateTime(open.createdAt)}, waiting for payment.
+              </span>
+              <button className="secondary" disabled={action.busy} onClick={() => void run(() => api(`/admin/dispatch/settlements/${open.reference}/cancel`, { method: 'POST' }))}>
+                Cancel link
+              </button>
+              {can('finance', 'manager') && (
+                <button
+                  className="secondary"
+                  disabled={action.busy}
+                  title="Local testing only: pretends the rider paid"
+                  onClick={() => void run(() => api('/admin/payments/sandbox/checkout', { body: { reference: open.reference, amountKobo: open.amountKobo } }))}
+                >
+                  Simulate payment (sandbox)
+                </button>
+              )}
+            </div>
           )}
-        </div>
-        <ErrorBox error={action.error} />
-      </td>
-    </tr>
+          {owes && can('finance') && (
+            <div className="row">
+              <label>
+                Cash received at the office (₦)
+                <input value={cash} onChange={(e) => setCash(e.target.value)} />
+              </label>
+              <label>
+                Receipt number
+                <input value={receipt} onChange={(e) => setReceipt(e.target.value)} placeholder="e.g. RCPT-0042" />
+              </label>
+              <button
+                disabled={action.busy || !cash.trim() || receipt.trim().length < 3}
+                onClick={() => void run(() => api(`/admin/dispatch/riders/${personId}/office-cash`, { body: { amountKobo: toKobo(cash), receiptNumber: receipt.trim() } }))}
+              >
+                Record cash
+              </button>
+            </div>
+          )}
+          {data.settlements.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Reference</th>
+                  <th>How</th>
+                  <th className="num">Amount</th>
+                  <th>Status</th>
+                  <th>When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.settlements.map((x) => (
+                  <tr key={x.reference}>
+                    <td>{x.reference}</td>
+                    <td>{x.method === 'link' ? 'Payment link' : `Cash at office (receipt ${x.receiptNumber})`}</td>
+                    <td className="num">{naira(x.amountKobo)}</td>
+                    <td>
+                      <span className={`badge ${SETTLEMENT_STATUS[x.status][1]}`}>{SETTLEMENT_STATUS[x.status][0]}</span>
+                    </td>
+                    <td>{dateTime(x.paidAt ?? x.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+      <ErrorBox error={action.error} />
+    </div>
   );
 }
 
