@@ -75,6 +75,8 @@ Between {{company.name}} ("the Company") and {{borrower.name}}, phone {{borrower
 
 7. Guarantors. {{guarantors.list}} If the account is placed under review under clause 5, each guarantor is told by SMS the amount needed and the deadline, and told again if the account is brought up to date. Each guarantor agrees to receive these messages.
 
+8. Paying off early. The Hirer may pay off this agreement at any time by paying every remaining instalment in full. Paying early does not reduce the interest: the full interest in clause 3 remains payable. Once paid, the asset becomes the Hirer's.
+
 Questions: {{company.supportPhone}}.
 `,
 };
@@ -99,6 +101,7 @@ export function keyTerms(
       { key: 'total', text: `Total payable: ${v['total.payable']}.` },
       { key: 'penalty', text: `Penalty interest of ${v['penalty.dailyRate']} a day on overdue amounts after ${v['penalty.graceDays']} grace day(s).` },
       { key: 'repossession', text: `After ${v['arrears.reviewDays']} days overdue the asset may be recovered if I do not pay within ${v['arrears.reactivationDays']} days.` },
+      { key: 'early_payoff', text: `I can pay off early at any time, but the full interest is still payable: paying early does not reduce what I pay.` },
     ];
   }
   return [{ key: 'company_authority', text: 'I am authorised to sign this agreement for the Company.' }];

@@ -90,13 +90,14 @@ describe('arrears to repossession to reactivation, over HTTP', () => {
     const notices = await http.get(`/v1/admin/lending/accounts/${ref}/notices`).set(as('col')).expect(200);
     expect(notices.body.notices).toEqual(expect.arrayContaining([expect.objectContaining({ recipientRole: 'borrower', template: 'arrears_repossession_review' })]));
     await http.get(`/v1/admin/lending/accounts/${ref}/notices`).set(as('rider')).expect(403);
-    expect(sms?.vars['missed']).toBe('3');
+    expect(sms?.vars['missed']).toBe('24'); // daily: one instalment for each of the 24 days before today
   });
 
   it('the rider sees how much they missed, the reactivation amount, the deadline and what to do', async () => {
     const s = await http.get(`/v1/me/accounts/${ref}`).set(as('rider')).expect(200);
     expect(s.body.status).toBe('repossession_review');
-    expect(s.body.missed.instalments).toBe(3);
+    expect(s.body.missed.instalments).toBe(24);
+    expect(s.body.missed.daysOverdue).toBe(24);
     expect(s.body.arrears.cureDeadline).toBe(addPeriods(today, 'daily', 10));
     expect(BigInt(s.body.arrears.reactivationAmount)).toBeGreaterThan(BigInt(s.body.missed.amount));
     expect(s.body.arrears.steps[0].text).toContain(acct);
@@ -104,7 +105,7 @@ describe('arrears to repossession to reactivation, over HTTP', () => {
 
   it('collections sees it on the worklist; finance sees the portfolio', async () => {
     const w = await http.get('/v1/admin/lending/arrears').set(as('col')).expect(200);
-    expect(w.body.items[0]).toMatchObject({ reference: ref, status: 'repossession_review', missedInstalments: 3 });
+    expect(w.body.items[0]).toMatchObject({ reference: ref, status: 'repossession_review', missedInstalments: 24 });
     const p = await http.get('/v1/admin/lending/portfolio').set(as('fin')).expect(200);
     expect(p.body.buckets['8-30'].accounts).toBe(1);
     await http.get('/v1/admin/lending/arrears').set(as('rider')).expect(403);

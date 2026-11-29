@@ -38,3 +38,5 @@ Every message the platform sends, by template id. Register these with the SMS pr
 | `dispatch_delivery_code` | delivery recipient | `reference`, `code` | A parcel is on its way to you ({reference}). Give the rider code {code} only when you have received it. |
 
 Staff setup links are shown in the console for the admin to pass on; they are not sent by SMS.
+
+**Collection fees.** The company absorbs the provider's fee on each repayment (business decision): customers pay the instalment amount only. With daily repayments that is one fee per customer per day, so check the rate for transfers into dedicated virtual accounts when the real collections adapter is written.

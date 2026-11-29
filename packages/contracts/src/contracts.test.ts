@@ -6,6 +6,15 @@ import { addPeriods, ArrearsService, AssetService, CollectionsService, LendingSe
 import { ContractError, ContractsService } from './service.js';
 import { render, unknownPlaceholders } from './template.js';
 
+/** Engine tests use weekly tiers: their hand-checked amounts are weekly. Daily is covered separately. */
+const WEEKLY_TIERS = Object.fromEntries(
+  Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS).map(([k, t]) => [
+    k,
+    { ...t, frequency: 'weekly' as const, bounds: { ...t.bounds, tenorPeriods: k === 'C' ? { default: 52, min: 26, max: 52 } : { default: 52, min: 40, max: 78 } } },
+  ]),
+) as typeof MOTORCYCLE_PLACEHOLDER_TIERS;
+
+
 let db: TestDatabase;
 let now = new Date('2026-12-01T09:00:00Z');
 const clock = () => now;
@@ -22,7 +31,7 @@ beforeAll(async () => {
   const p = await db.pool.query(`INSERT INTO person (email, full_name) VALUES ('uw@x.com', 'Uche'), ('mgr@x.com', 'Mary Manager') RETURNING id`);
   underwriter = p.rows[0].id;
   manager = p.rows[1].id;
-  for (const [tier, config] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
+  for (const [tier, config] of Object.entries(WEEKLY_TIERS)) {
     await lending().publishTier('motorcycle_ride_to_own', tier, config, { actorId: null, isPlaceholder: true });
   }
 });

@@ -92,15 +92,16 @@ describe('test clock (local development only)', () => {
     await http.post('/v1/admin/payments/sandbox/simulate').set(as('fin')).send({ accountNumber: acct, amountKobo: '30000000' }).expect(200);
     await http.post(`/v1/admin/lending/accounts/${ref}/activate`).set(as('mgr')).send({}).expect(200);
     const first = (await http.get(`/v1/me/accounts/${ref}`).set(as('rider')).expect(200)).body.next;
-    expect(first.dueDate).toBe(addPeriods(realToday, 'weekly', 1));
+    expect(first.dueDate).toBe(addPeriods(realToday, 'daily', 1)); // daily, every day
 
-    const r = await http.post('/v1/admin/dev/clock/advance').set(as('root')).send({ days: 9 }).expect(200);
-    expect(r.body).toMatchObject({ offsetDays: 9, today: addPeriods(realToday, 'daily', 9), realToday });
-    expect(r.body.job.dates.at(-1)).toBe(addPeriods(realToday, 'daily', 9));
+    // Three days on: the instalments due on days 1 and 2 are missed; day 2 is past the one grace day.
+    const r = await http.post('/v1/admin/dev/clock/advance').set(as('root')).send({ days: 3 }).expect(200);
+    expect(r.body).toMatchObject({ offsetDays: 3, today: addPeriods(realToday, 'daily', 3), realToday });
+    expect(r.body.job.dates.at(-1)).toBe(addPeriods(realToday, 'daily', 3));
 
     const s = await http.get(`/v1/me/accounts/${ref}`).set(as('rider')).expect(200);
     expect(s.body.status).toBe('in_arrears');
-    expect(s.body.missed.instalments).toBe(1);
+    expect(s.body.missed.instalments).toBe(2);
     expect(s.body.missed.daysOverdue).toBe(2);
     expect(messaging.sent.some((m) => m.to === '+2348072223333' && m.templateId.startsWith('arrears_'))).toBe(true);
   });
@@ -118,8 +119,10 @@ describe('test clock (local development only)', () => {
     await http.post('/v1/admin/dev/clock/advance').set(as('root')).send({ days: 1 }).expect(200);
     const cured = (await http.get(`/v1/me/accounts/${ref}`).set(as('rider')).expect(200)).body;
     expect(cured.status).toBe('active');
-    expect(cured.missed).toMatchObject({ instalments: 0, toClear: '0' });
-    expect(new TestClock(clockFile).offsetDays()).toBe(10);
+    // Daily: the day after catching up, yesterday's instalment is unpaid but inside the grace day,
+    // so the account is active and no arrears notice goes out.
+    expect(cured.missed.daysOverdue).toBeLessThanOrEqual(1);
+    expect(new TestClock(clockFile).offsetDays()).toBe(4);
   });
 
   it('is off (404) when not configured', async () => {

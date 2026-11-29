@@ -6,6 +6,16 @@ import { bookNet, postEntry } from '@project/ledger';
 import { CollectionsService } from './collections.js';
 import { leftOnPlan, LendingError, LendingService } from './lending.js';
 import { MOTORCYCLE_PLACEHOLDER_TIERS } from './terms.js';
+import { addPeriods } from './schedule.js';
+
+/** Engine tests use weekly tiers: their hand-checked amounts are weekly. Daily is covered separately. */
+const WEEKLY_TIERS = Object.fromEntries(
+  Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS).map(([k, t]) => [
+    k,
+    { ...t, frequency: 'weekly' as const, bounds: { ...t.bounds, tenorPeriods: k === 'C' ? { default: 52, min: 26, max: 52 } : { default: 52, min: 40, max: 78 } } },
+  ]),
+) as typeof MOTORCYCLE_PLACEHOLDER_TIERS;
+
 
 let db: TestDatabase;
 let collections: CollectionsService;
@@ -24,7 +34,7 @@ beforeAll(async () => {
   );
   underwriter = people.rows[0].id;
   manager = people.rows[1].id;
-  for (const [tier, config] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
+  for (const [tier, config] of Object.entries(WEEKLY_TIERS)) {
     await lending().publishTier('motorcycle_ride_to_own', tier, config, { actorId: null, isPlaceholder: true });
   }
 });
@@ -75,8 +85,8 @@ describe('tiers', () => {
       underwriterId: underwriter,
     });
     const changed = {
-      ...MOTORCYCLE_PLACEHOLDER_TIERS.A,
-      bounds: { ...MOTORCYCLE_PLACEHOLDER_TIERS.A.bounds, annualInterestBps: { default: 3_300, min: 2_500, max: 3_500 } },
+      ...WEEKLY_TIERS.A,
+      bounds: { ...WEEKLY_TIERS.A.bounds, annualInterestBps: { default: 3_300, min: 2_500, max: 3_500 } },
     };
     const v2 = await lending().publishTier('motorcycle_ride_to_own', 'A', changed, { actorId: manager, isPlaceholder: true });
     expect(v2.version).toBe(2);
@@ -87,7 +97,7 @@ describe('tiers', () => {
   });
 
   it('rejects an invalid tier config', async () => {
-    const bad = { ...MOTORCYCLE_PLACEHOLDER_TIERS.B, frequency: 'hourly' as never };
+    const bad = { ...WEEKLY_TIERS.B, frequency: 'hourly' as never };
     await expect(
       lending().publishTier('motorcycle_ride_to_own', 'D', bad, { actorId: manager, isPlaceholder: true }),
     ).rejects.toBeInstanceOf(LendingError);
@@ -397,5 +407,96 @@ describe('left to pay', () => {
     await lending().chargeFee(fa.id, 'documentation_fee', kobo(500_000n), manager);
     expect((await lending().statement(fa.id, '2026-12-01')).leftToPay).toBe(before + 500_000n);
     expect(leftOnPlan([{ owed: 100n }], 0n, 0n, 1_000n)).toBe(0n);
+  });
+});
+
+describe('early payoff (full interest stays due)', () => {
+  it('paying the whole remaining plan settles the loan that day, with every instalment and its interest paid', async () => {
+    const fa = await activeLoan();
+    await lending().applyCredit(fa.id, 'w1', '2026-12-08');
+    const s0 = await lending().statement(fa.id, '2026-12-08');
+    const plan = s0.terms!.instalmentsTotal;
+    expect(s0.leftToPay).toBe(plan); // nothing paid yet
+    await pay(fa.accountNumber, s0.leftToPay);
+    const r = await lending().applyCredit(fa.id, 'payoff', '2026-12-08');
+    expect(r.allocated).toBe(plan);
+    const s = await lending().statement(fa.id, '2026-12-08');
+    expect(s.status).toBe('settled');
+    expect(s.leftToPay).toBe(0n);
+    expect(s.credit).toBe(0n);
+    expect(s.schedule.every((i) => i.state === 'paid')).toBe(true);
+    // the full interest was earned, as agreed
+    const interest = await db.pool.query(
+      `SELECT coalesce(sum(amount), 0)::text AS n FROM allocation WHERE finance_account_id = $1 AND component = 'interest'`,
+      [fa.id],
+    );
+    expect(BigInt(interest.rows[0].n)).toBe(s0.schedule.reduce((a, i) => a + i.interest, 0n));
+    expect(await bookNet(db.pool, 'financing')).toBe(0n);
+  });
+
+  it('one kobo short does not settle: the money waits in credit for the due dates', async () => {
+    const fa = await activeLoan();
+    const s0 = await lending().statement(fa.id, '2026-12-01');
+    await pay(fa.accountNumber, s0.leftToPay - 1n);
+    await lending().applyCredit(fa.id, 'almost', '2026-12-01');
+    const s = await lending().statement(fa.id, '2026-12-01');
+    expect(s.status).toBe('active');
+    expect(s.credit).toBe(s0.leftToPay - 1n);
+    expect(s.schedule.filter((i) => i.state === 'paid')).toHaveLength(0);
+  });
+
+  it('penalty and fees owed are part of the payoff amount', async () => {
+    const fa = await activeLoan();
+    await lending().chargeFee(fa.id, 'documentation_fee', kobo(500_000n), manager);
+    const s0 = await lending().statement(fa.id, '2026-12-01');
+    await pay(fa.accountNumber, s0.leftToPay - 500_000n);
+    await lending().applyCredit(fa.id, 'no-fee', '2026-12-01');
+    expect((await lending().statement(fa.id, '2026-12-01')).status).toBe('active');
+    await pay(fa.accountNumber, 500_000n);
+    await lending().applyCredit(fa.id, 'with-fee', '2026-12-01');
+    expect((await lending().statement(fa.id, '2026-12-01')).status).toBe('settled');
+  });
+
+  it('an overpayment is left in credit after settling, not swallowed', async () => {
+    const fa = await activeLoan();
+    const s0 = await lending().statement(fa.id, '2026-12-01');
+    await pay(fa.accountNumber, s0.leftToPay + 1_000n);
+    await lending().applyCredit(fa.id, 'over', '2026-12-01');
+    const s = await lending().statement(fa.id, '2026-12-01');
+    expect(s.status).toBe('settled');
+    expect(s.credit).toBe(1_000n);
+  });
+});
+
+describe('daily repayments (the placeholder default)', () => {
+  it('the placeholder tiers are daily, every day, a year long', () => {
+    for (const t of Object.values(MOTORCYCLE_PLACEHOLDER_TIERS)) {
+      expect(t.frequency).toBe('daily');
+      expect(t.bounds.tenorPeriods.default).toBe(365);
+    }
+  });
+
+  it('one instalment every day including Sundays, and the amounts add up to the plan exactly', async () => {
+    await lending().publishTier('motorcycle_ride_to_own', 'D', MOTORCYCLE_PLACEHOLDER_TIERS.B, { actorId: null, isPlaceholder: true });
+    const fa = await application();
+    await lending().approve({ financeAccountId: fa.id, tier: 'D', assetPriceKobo: '150000000', underwriterId: underwriter });
+    await pay(fa.accountNumber, 30_000_000n);
+    await lending().activate(fa.id, manager, '2026-12-01');
+    const s = await lending().statement(fa.id, '2026-12-01');
+    expect(s.schedule).toHaveLength(365);
+    expect(s.schedule[0]!.dueDate).toBe('2026-12-02');
+    expect(s.schedule.at(-1)!.dueDate).toBe('2027-12-01');
+    for (let i = 1; i < s.schedule.length; i++) expect(s.schedule[i]!.dueDate).toBe(addPeriods(s.schedule[i - 1]!.dueDate, 'daily', 1));
+    expect(s.schedule.some((i) => new Date(`${i.dueDate}T12:00:00Z`).getUTCDay() === 0)).toBe(true); // Sundays included
+    // ₦1.2m financed at 36% flat for a year: ₦432,000 interest, ₦1,632,000 in all
+    const total = s.schedule.reduce((a, i) => a + i.principal + i.interest, 0n);
+    expect(total).toBe(163_200_000n);
+    expect(s.terms).toMatchObject({ instalments: 365, frequency: 'daily', instalmentsTotal: 163_200_000n });
+    // each day is about ₦4,471; no instalment differs from the first by more than a kobo or two of rounding,
+    // except the last, which takes the remainder
+    const first = s.schedule[0]!.principal + s.schedule[0]!.interest;
+    expect(first).toBeGreaterThan(447_000n);
+    expect(first).toBeLessThan(447_200n);
+    expect(s.leftToPay).toBe(163_200_000n);
   });
 });

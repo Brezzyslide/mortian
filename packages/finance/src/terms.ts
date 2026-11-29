@@ -147,15 +147,16 @@ const bound = (d: number, min: number, max: number): Bound => ({ default: d, min
  * PLACEHOLDER motorcycle tiers so the system can run end to end before real pricing exists.
  * Every snapshot made from these is marked is_placeholder and shown as such in the console.
  * Replace through the tier admin screen; nothing here is a pricing recommendation.
+ * Daily repayments, every day including Sundays (business decision); term in days.
  */
 export const MOTORCYCLE_PLACEHOLDER_TIERS: Readonly<Record<'A' | 'B' | 'C', TierConfig>> = {
   A: {
-    frequency: 'weekly',
+    frequency: 'daily',
     interestMethod: 'flat',
     assetPriceKobo: { min: naira(800_000), max: naira(2_500_000) },
     bounds: {
       depositBps: bound(1_500, 1_000, 2_500),
-      tenorPeriods: bound(52, 40, 78),
+      tenorPeriods: bound(365, 270, 545),
       annualInterestBps: bound(3_000, 2_500, 3_500),
       penaltyBpsPerDay: bound(10, 5, 15),
       graceDays: bound(2, 0, 3),
@@ -166,12 +167,12 @@ export const MOTORCYCLE_PLACEHOLDER_TIERS: Readonly<Record<'A' | 'B' | 'C', Tier
     },
   },
   B: {
-    frequency: 'weekly',
+    frequency: 'daily',
     interestMethod: 'flat',
     assetPriceKobo: { min: naira(800_000), max: naira(2_500_000) },
     bounds: {
       depositBps: bound(2_000, 1_500, 3_000),
-      tenorPeriods: bound(52, 40, 78),
+      tenorPeriods: bound(365, 270, 545),
       annualInterestBps: bound(3_600, 3_000, 4_200),
       penaltyBpsPerDay: bound(10, 5, 20),
       graceDays: bound(1, 0, 2),
@@ -182,12 +183,12 @@ export const MOTORCYCLE_PLACEHOLDER_TIERS: Readonly<Record<'A' | 'B' | 'C', Tier
     },
   },
   C: {
-    frequency: 'weekly',
+    frequency: 'daily',
     interestMethod: 'flat',
     assetPriceKobo: { min: naira(800_000), max: naira(2_000_000) },
     bounds: {
       depositBps: bound(3_000, 2_500, 4_000),
-      tenorPeriods: bound(52, 26, 52),
+      tenorPeriods: bound(365, 180, 365),
       annualInterestBps: bound(4_200, 3_600, 4_800),
       penaltyBpsPerDay: bound(15, 10, 25),
       graceDays: bound(0, 0, 1),

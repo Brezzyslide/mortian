@@ -55,6 +55,10 @@ Closing does not post the asset resale yet. Shortfall or surplus postings come w
 - The cure deadline starts when review starts, not when the asset is repossessed.
 - The `in_arrears` state starts on the first day anything is missed; penalty starts only after the grace days.
 
+## Grace days
+
+`graceDays` delays both penalty interest and arrears status: an account goes `in_arrears` (and the borrower is texted) only once its oldest unpaid instalment is more than `graceDays` overdue, and returns to `active` as soon as nothing is past grace. Without this, a daily plan would send an arrears notice for a payment one day late. The statement still lists every unpaid instalment.
+
 ## Amount to quote
 
 A payment is applied to penalty and fees before instalments. The statement's `missed.amount` is the missed instalments only; `missed.toClear` (equal to the reactivation amount while in arrears) adds penalty and fees. Quote `toClear`: paying only `missed.amount` leaves an instalment part-paid and the account in arrears. The customer app home screen and the console show `toClear`.

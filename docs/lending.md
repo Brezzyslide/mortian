@@ -6,7 +6,11 @@
 
 `contracted` ↔ `deposit_paid` is worked out from the money in credit: it is updated after every payment (including an unmatched payment assigned by finance), after the manager's countersignature (the deposit may be paid before the last signature), and swept by the daily job. A reversed payment takes the account back to `contracted`. Handover is allowed from either status but still checks the deposit is in credit.
 
-**Left to pay.** `outstanding` counts interest only once each instalment falls due, so on a flat-rate loan it shows little more than principal. The statement's `leftToPay` is what the customer pays if they follow the plan: every unpaid instalment, due or not, plus fees and penalties, less credit. The customer app shows `leftToPay`; the console shows both. What an early settlement costs (whether future interest is waived) is not decided yet.
+**Left to pay.** `outstanding` counts interest only once each instalment falls due, so on a flat-rate loan it shows little more than principal. The statement's `leftToPay` is what the customer pays if they follow the plan: every unpaid instalment, due or not, plus fees and penalties, less credit. The customer app shows `leftToPay`; the console shows both. 
+
+**Paying off early.** Allowed at any time; the full interest stays payable (business decision). When the money in credit covers every remaining instalment plus fees and penalty (`leftToPay`), it is applied to every instalment at once, their interest is booked, and the account settles that day. Less than that waits in credit for the due dates; more is left in credit after settling. The placeholder contract says so (clause 8) and the borrower acknowledges it as a key term.
+
+**Repayment frequency.** The placeholder tiers are daily, every day including Sundays and holidays, over 365 days (business decision). Weekly and monthly remain available per tier.
 
 Activation is refused until the contract is fully executed (see [contracts.md](contracts.md)) and, for every product except school fees, until a registered asset is assigned (see [assets.md](assets.md)).
 

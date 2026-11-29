@@ -11,6 +11,15 @@ import { acct, LendingService } from './lending.js';
 import { addPeriods } from './schedule.js';
 import { MOTORCYCLE_PLACEHOLDER_TIERS } from './terms.js';
 
+/** Engine tests use weekly tiers: their hand-checked amounts are weekly. Daily is covered separately. */
+const WEEKLY_TIERS = Object.fromEntries(
+  Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS).map(([k, t]) => [
+    k,
+    { ...t, frequency: 'weekly' as const, bounds: { ...t.bounds, tenorPeriods: k === 'C' ? { default: 52, min: 26, max: 52 } : { default: 52, min: 40, max: 78 } } },
+  ]),
+) as typeof MOTORCYCLE_PLACEHOLDER_TIERS;
+
+
 let db: TestDatabase;
 let today = '2026-12-01';
 const clock = () => new Date(`${today}T10:00:00+01:00`);
@@ -30,7 +39,7 @@ beforeAll(async () => {
   staffB = p.rows[1].id;
   // requireAsset defaults to true: these tests run handover the way production does.
   const l = new LendingService(db.pool, clock, { requireSignedContract: false });
-  for (const [tier, config] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
+  for (const [tier, config] of Object.entries(WEEKLY_TIERS)) {
     await l.publishTier('motorcycle_ride_to_own', tier, config, { actorId: null, isPlaceholder: true });
   }
 });
