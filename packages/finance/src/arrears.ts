@@ -249,6 +249,10 @@ export class ArrearsService {
       const missed = r.missed;
       let next = fa.status;
       const reviewThreshold = terms.repossessionReviewDaysOverdue;
+      // Grace days apply to arrears status and notices as well as penalty: an account is in
+      // arrears only once its oldest unpaid instalment is more than graceDays overdue. Matters on
+      // daily plans, where a payment one day late would otherwise mean an arrears notice.
+      const pastGrace = missed.instalments > 0 && missed.daysOverdue > terms.graceDays;
 
       if ((fa.status === 'active' || fa.status === 'in_arrears') && missed.daysOverdue >= reviewThreshold) {
         next = 'repossession_review';
@@ -280,7 +284,7 @@ export class ArrearsService {
             key: `g-review:${fa.reference}:${asOf}:${g.guarantorId}`,
           });
         }
-      } else if (fa.status === 'active' && missed.instalments > 0) {
+      } else if (fa.status === 'active' && pastGrace) {
         next = 'in_arrears';
         await tx.query(`UPDATE finance_account SET status = 'in_arrears', arrears_since = $2 WHERE id = $1`, [fa.id, asOf]);
         notices.push({
@@ -290,7 +294,7 @@ export class ArrearsService {
           vars: { reference: fa.reference, amount: formatNaira(kobo(r.total)), since: missed.oldestDueDate ?? asOf },
           key: `arrears:${fa.reference}:${missed.oldestDueDate}`,
         });
-      } else if (fa.status === 'in_arrears' && missed.instalments === 0) {
+      } else if (fa.status === 'in_arrears' && !pastGrace) {
         next = 'active';
         await tx.query(`UPDATE finance_account SET status = 'active', arrears_since = NULL WHERE id = $1`, [fa.id]);
       } else if (fa.status === 'repossession_review' && r.total === 0n) {

@@ -153,7 +153,7 @@ describe('contract signing over HTTP, application to handover', () => {
     const mine = await http.get(`/v1/me/accounts/${ref}`).set(as('rider')).expect(200);
     expect(mine.body.asset).toEqual({ kind: 'motorcycle', description: 'Bajaj Boxer', idKind: 'chassis', identifier: 'MD2A12BZ0CONTRACT', plateNumber: null });
     expect(mine.body.asset).not.toHaveProperty('costKobo');
-    expect(r.body.instalments).toBe(52);
+    expect(r.body.instalments).toBe(365);
   });
 
   it('signing endpoints reject malformed tokens without leaking anything', async () => {

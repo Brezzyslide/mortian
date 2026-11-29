@@ -567,6 +567,9 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
             <span>Left to pay</span>
             <strong>{naira(st.leftToPay)}</strong>
           </div>
+          {BigInt(st.leftToPay) > 0n && (
+            <p className="small muted">Pay this at any time to own it outright now. Paying early does not reduce the interest.</p>
+          )}
           {st.next && (
             <div className="row">
               <span>Next payment</span>

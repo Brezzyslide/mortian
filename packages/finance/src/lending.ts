@@ -413,7 +413,12 @@ export class LendingService {
       if (!fa.current_snapshot_id || ['applied', 'approved', 'contracted', 'deposit_paid', 'declined', 'withdrawn'].includes(fa.status)) {
         return { allocated: 0n, remainingCredit: await creditOf(tx, fa.reference) };
       }
-      await this.accrueDueInterest(tx, fa, asOf);
+      // Early payoff: once credit covers the whole remaining plan (every instalment with its full
+      // interest, as agreed: paying early does not reduce interest), apply it to every
+      // instalment now and settle, instead of holding it until each due date.
+      const effectiveAsOf = (await this.payoffCoveredBy(tx, fa, asOf)) ?? asOf;
+      await this.accrueDueInterest(tx, fa, effectiveAsOf);
+      asOf = effectiveAsOf;
 
       // A trigger is applied once. Re-running it later (when balances have moved) is a no-op,
       // not a conflicting second allocation under the same key.
@@ -471,6 +476,26 @@ export class LendingService {
       await this.settleIfComplete(tx, fa);
       return { allocated: total, remainingCredit: remaining };
     });
+  }
+
+  /**
+   * The last due date if the account's credit pays off the whole remaining plan (unpaid
+   * instalments, due or not, plus fees and penalty), else null.
+   */
+  private async payoffCoveredBy(tx: Queryable, fa: AccountRow, asOf: string): Promise<string | null> {
+    const { rows } = await tx.query<{ owed: string; last_due: string | null; future: number }>(
+      `SELECT coalesce(sum(i.principal_due + i.interest_due
+                - coalesce((SELECT sum(amount) FROM allocation a WHERE a.instalment_id = i.id), 0)), 0)::text AS owed,
+              to_char(max(i.due_date), 'YYYY-MM-DD') AS last_due,
+              count(*) FILTER (WHERE i.due_date > $3)::int AS future
+         FROM instalment i WHERE i.finance_account_id = $1 AND i.snapshot_id = $2`,
+      [fa.id, fa.current_snapshot_id, asOf],
+    );
+    const r = rows[0]!;
+    if (!r.last_due || r.future === 0) return null;
+    const owed =
+      BigInt(r.owed) + (await accountBalance(tx, acct.fees(fa.reference))) + (await accountBalance(tx, acct.penalty(fa.reference)));
+    return owed > 0n && (await creditOf(tx, fa.reference)) >= owed ? r.last_due : null;
   }
 
   private async accrueDueInterest(tx: Queryable, fa: AccountRow, asOf: string): Promise<void> {

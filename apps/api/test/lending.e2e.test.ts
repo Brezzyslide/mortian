@@ -158,7 +158,7 @@ describe('motorcycle ride-to-own over HTTP', () => {
       .send({ accountNumber, amountKobo: '30000000' })
       .expect(200);
     const r = await http.post(`/v1/admin/lending/accounts/${reference}/activate`).set(bearer('mgr')).send({}).expect(200);
-    expect(r.body).toMatchObject({ instalments: 52, deposit: '30000000', financed: '120000000' });
+    expect(r.body).toMatchObject({ instalments: 365, deposit: '30000000', financed: '120000000' });
   });
 
   it('rider sees their statement as integer-kobo strings; another customer gets 404', async () => {
@@ -170,7 +170,7 @@ describe('motorcycle ride-to-own over HTTP', () => {
       missed: { instalments: 0, amount: '0' },
       repaymentAccount: { accountNumber },
     });
-    expect(s.body.schedule).toHaveLength(52);
+    expect(s.body.schedule).toHaveLength(365);
     await http.get(`/v1/me/accounts/${reference}`).set(bearer('other')).expect(404);
     const list = await http.get('/v1/me/accounts').set(bearer('rider')).expect(200);
     expect(list.body.accounts[0].reference).toBe(reference);

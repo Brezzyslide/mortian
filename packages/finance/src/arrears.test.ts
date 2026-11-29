@@ -7,6 +7,17 @@ import { CollectionsService } from './collections.js';
 import { LendingService } from './lending.js';
 import { addPeriods } from './schedule.js';
 import { MOTORCYCLE_PLACEHOLDER_TIERS } from './terms.js';
+import { formatNaira, kobo } from '@project/domain';
+
+/** Engine tests use weekly tiers: their hand-checked amounts are weekly. Daily is covered separately. */
+const naira = (k: bigint) => formatNaira(kobo(k));
+const WEEKLY_TIERS = Object.fromEntries(
+  Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS).map(([k, t]) => [
+    k,
+    { ...t, frequency: 'weekly' as const, bounds: { ...t.bounds, tenorPeriods: k === 'C' ? { default: 52, min: 26, max: 52 } : { default: 52, min: 40, max: 78 } } },
+  ]),
+) as typeof MOTORCYCLE_PLACEHOLDER_TIERS;
+
 
 /**
  * Tier B placeholder: weekly, ₦31,384.61 per instalment (3,138,461 kobo), penalty 10 bp/day after
@@ -32,7 +43,7 @@ beforeAll(async () => {
   staffA = p.rows[0].id;
   staffB = p.rows[1].id;
   const l = new LendingService(db.pool, clock, { requireSignedContract: false, requireAsset: false });
-  for (const [tier, config] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
+  for (const [tier, config] of Object.entries(WEEKLY_TIERS)) {
     await l.publishTier('motorcycle_ride_to_own', tier, config, { actorId: null, isPlaceholder: true });
   }
 });
@@ -101,24 +112,40 @@ describe('penalty interest', () => {
 });
 
 describe('status and notices', () => {
-  it('goes in_arrears on the first missed day, notifies once, and returns to active when paid', async () => {
+  it('waits out the grace day, then goes in_arrears, notifies once, and returns to active when paid', async () => {
     const fa = await loan();
+    // Due 2026-12-08, one grace day (tier B): one day late is not arrears and sends nothing.
     await day('2026-12-09', fa.id);
+    expect(await status(fa.id)).toBe('active');
+    expect(messaging.sent.filter((m) => m.to === fa.phone && m.templateId === 'arrears_notice')).toHaveLength(0);
+
+    await day('2026-12-10', fa.id);
     expect(await status(fa.id)).toBe('in_arrears');
-    await day('2026-12-09', fa.id);
+    await day('2026-12-10', fa.id);
     const sent = messaging.sent.filter((m) => m.to === fa.phone && m.templateId === 'arrears_notice');
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.vars['amount']).toBe('₦31,384.61');
 
-    const s = await lending.statement(fa.id, '2026-12-09');
-    expect(s.arrears).toMatchObject({ reviewStartsOn: '2026-12-22', reactivationAmount: INSTALMENT });
-    expect(s.arrears!.steps[0]!.text).toContain('₦31,384.61');
+    const s = await lending.statement(fa.id, '2026-12-10');
+    expect(s.arrears).toMatchObject({ reviewStartsOn: '2026-12-22', reactivationAmount: s.missed.toClear });
+    expect(s.missed.toClear).toBe(INSTALMENT + s.arrears!.penaltyOutstanding);
+    expect(sent[0]!.vars['amount']).toBe(naira(s.missed.toClear));
+    expect(s.arrears!.steps[0]!.text).toContain(naira(s.missed.toClear));
     expect(s.arrears!.steps[0]!.text).toContain(fa.accountNumber);
 
     today = '2026-12-11';
     await pay(fa.accountNumber, INSTALMENT + 10_000n);
     await day('2026-12-11', fa.id);
     expect(await status(fa.id)).toBe('active');
+  });
+
+  it('a late payment inside the grace day never shows as arrears', async () => {
+    const fa = await loan();
+    await day('2026-12-09', fa.id);
+    today = '2026-12-09';
+    await pay(fa.accountNumber, INSTALMENT);
+    await day('2026-12-10', fa.id);
+    expect(await status(fa.id)).toBe('active');
+    expect(messaging.sent.filter((m) => m.to === fa.phone && m.templateId.startsWith('arrears_'))).toHaveLength(0);
   });
 
   it('moves to repossession review at 14 days overdue with a cure deadline, and tells the borrower', async () => {

@@ -126,7 +126,7 @@ describe('customer documents over HTTP', () => {
     expect((await http.get(`/v1/me/accounts/${ref}`).set(bearer('rider')).expect(200)).body.terms).toBeNull();
     await http.post(`/v1/admin/lending/accounts/${ref}/approve`).set(bearer('uw')).send({ tier: 'B', assetPriceKobo: '150000000' }).expect(200);
     const s = await http.get(`/v1/me/accounts/${ref}`).set(bearer('rider')).expect(200);
-    expect(s.body.terms).toMatchObject({ assetPrice: '150000000', deposit: '30000000', instalments: 52, frequency: 'weekly' });
+    expect(s.body.terms).toMatchObject({ assetPrice: '150000000', deposit: '30000000', instalments: 365, frequency: 'daily' });
     expect(s.body.deposit).toEqual({ required: '30000000', paid: '0', remaining: '30000000' });
   });
 });
