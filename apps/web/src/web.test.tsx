@@ -66,13 +66,18 @@ describe('customer app', () => {
       if (path === '/me') return { status: 200, body: { ...ME, fullName: named ? 'Bola Rider' : null } };
       if (path === '/me/profile') return (named = true), { status: 200, body: { fullName: 'Bola Rider' } };
       if (path === '/me/accounts') return { status: 200, body: { accounts: [] } };
-      if (path === '/me/products')
-        return { status: 200, body: { products: [{ productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: 'Ride and own.' }] } };
+      if (path === '/me/products' || path === '/products')
+        return { status: 200, body: { products: [{ productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: 'Ride and own.' }], deliveries: false } };
       if (path === '/me/applications' && init.method === 'POST')
         return { status: 201, body: { reference: 'FA-000007', status: 'applied', repaymentAccount: { accountNumber: '9900000007', bankName: 'Sandbox Bank' } } };
       return undefined;
     };
     render(<App />);
+    // signed out: the landing page, with what is open
+    expect(await screen.findByRole('heading', { name: 'Ride it today. Own it with daily payments.' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: /Motorcycle ride-to-own/ }));
+    expect(window.location.pathname).toBe('/app/signin');
     await user.type(await screen.findByLabelText('Phone number'), '0806 123 4567');
     await user.click(screen.getByRole('button', { name: 'Send me a code' }));
     await user.type(await screen.findByLabelText('Code from SMS'), '123456');
@@ -85,12 +90,10 @@ describe('customer app', () => {
     await user.type(name, ' Rider');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
-    expect(await screen.findByText('Hello, Bola')).toBeInTheDocument();
+    // straight on to what they chose on the landing page, already selected
     expect(localStorage.getItem('app.refresh')).toBe('r'.repeat(40));
-    await user.click(screen.getByRole('button', { name: 'Apply for something new' }));
     expect(window.location.pathname).toBe('/app/apply');
-    await user.click(await screen.findByText('Motorcycle ride-to-own'));
-    await user.click(screen.getByRole('button', { name: 'Send application' }));
+    await user.click(await screen.findByRole('button', { name: 'Send application' }));
     expect(await screen.findByRole('status')).toHaveTextContent('FA-000007');
     expect(screen.getByText(/Do not pay anything until your agreement is signed/)).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/me/applications')).toMatchObject({ auth: 'Bearer a1', body: { productCode: 'motorcycle_ride_to_own' } });
@@ -178,7 +181,7 @@ describe('customer app', () => {
     localStorage.setItem('app.refresh', 'dead'.repeat(10));
     handler = (path) => (path === '/auth/refresh' ? { status: 401, body: { error: 'session_reused' } } : { status: 401, body: {} });
     render(<App />);
-    expect(await screen.findByLabelText('Phone number')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Get started with your phone number' })).toBeInTheDocument();
     expect(localStorage.getItem('app.refresh')).toBeNull();
     await waitFor(() => expect(calls.filter((c) => c.path === '/auth/refresh').length).toBeLessThanOrEqual(1));
   });
@@ -450,14 +453,14 @@ describe('tabs and the rider app', () => {
     });
   }
 
-  it('a bottom menu moves between Loan, Trips, Earnings and Profile and marks where you are', async () => {
+  it('a bottom menu moves between Home, Trips, Earnings and Profile and marks where you are', async () => {
     const user = userEvent.setup();
     signedIn();
     handler = (path) =>
       path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [] } } : path === '/me/documents' ? { status: 200, body: { documents: [] } } : undefined;
     render(<App />);
     await screen.findByText('Hello, Bola');
-    expect(screen.getByRole('button', { name: 'Loan' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByText('Your documents')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Trips' }));
@@ -478,7 +481,7 @@ describe('tabs and the rider app', () => {
   it('no menu before sign-in is finished', async () => {
     handler = () => undefined;
     render(<App />);
-    await screen.findByRole('heading', { name: 'Sign in' });
+    await screen.findByRole('button', { name: 'Get started with your phone number' });
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
   });
 
@@ -657,5 +660,90 @@ describe('tabs and the rider app', () => {
     expect(calls.find((c) => c.path === '/rider/bank-account')?.body).toEqual({ bankCode: '999', accountNumber: '0123456781' });
     expect(await screen.findByText('Sandbox Bank ******4321')).toBeInTheDocument();
     expect(screen.getByText('Being checked')).toBeInTheDocument();
+  });
+});
+
+describe('landing and home', () => {
+  const BIKE = { productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: 'Ride for work and pay daily until you own it.' };
+
+  it('signed out, without the bike live: no ride-to-own promises, deliveries and riding offered, sign in from the header', async () => {
+    const user = userEvent.setup();
+    handler = (path) => (path === '/products' ? { status: 200, body: { products: [], deliveries: true } } : undefined);
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Finance and deliveries, on your phone.' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Send a parcel/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Earn as a rider/ })).toBeInTheDocument();
+    expect(screen.queryByText('How ride-to-own works')).toBeNull();
+    expect(screen.getByText('Before you sign, pay nothing.')).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/products')?.auth).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByLabelText('Phone number')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('after sign-in it only returns to a page in this app', async () => {
+    const user = userEvent.setup();
+    handler = (path) =>
+      path === '/auth/otp/request'
+        ? { status: 200, body: { challengeId: 'c1', sentTo: '+234 806 *** 4567' } }
+        : path === '/auth/otp/verify'
+          ? { status: 200, body: { accessToken: 'a1', refreshToken: 'r'.repeat(40) } }
+          : path === '/me'
+            ? { status: 200, body: ME }
+            : path === '/me/accounts'
+              ? { status: 200, body: { accounts: [] } }
+              : undefined;
+    window.history.pushState({}, '', '/app/signin?next=' + encodeURIComponent('//evil.example/app/'));
+    render(<App />);
+    await user.type(await screen.findByLabelText('Phone number'), '0806 123 4567');
+    await user.click(screen.getByRole('button', { name: 'Send me a code' }));
+    await user.type(await screen.findByLabelText('Code from SMS'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('Hello, Bola')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/');
+  });
+
+  it('home lists what is open; riders are not invited to ride again', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let isRider = false;
+    handler = (path) =>
+      path === '/me'
+        ? { status: 200, body: ME }
+        : path === '/me/accounts'
+          ? { status: 200, body: { accounts: [] } }
+          : path === '/products'
+            ? { status: 200, body: { products: [BIKE], deliveries: true } }
+            : path === '/me/products'
+              ? { status: 200, body: { products: [BIKE] } }
+              : path === '/me/rider'
+                ? isRider
+                  ? { status: 200, body: { reference: 'RD-000004', kind: 'own_bike', status: 'active', online: false, financeReference: null, statusNote: null, earningsBalanceKobo: '0' } }
+                  : { status: 404, body: { error: 'not_a_rider' } }
+                : undefined;
+    const { unmount } = render(<App />);
+    await screen.findByText('Hello, Bola');
+    expect(await screen.findByRole('button', { name: /Earn as a rider/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send a parcel/ })).toBeInTheDocument();
+    expect(screen.queryByText('Your accounts')).toBeNull();
+    unmount();
+
+    isRider = true;
+    render(<App />);
+    await screen.findByRole('button', { name: /Send a parcel/ });
+    await waitFor(() => expect(calls.filter((c) => c.path === '/me/rider').length).toBe(2));
+    expect(screen.queryByRole('button', { name: /Earn as a rider/ })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /Motorcycle ride-to-own/ }));
+    expect(window.location.pathname).toBe('/app/apply');
+    expect(await screen.findByRole('button', { name: 'Send application' })).toBeInTheDocument();
+  });
+
+  it('home says so when nothing is open', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/products' ? { status: 200, body: { products: [], deliveries: false } } : undefined;
+    render(<App />);
+    expect(await screen.findByText('Nothing new is open right now. Check back soon.')).toBeInTheDocument();
   });
 });

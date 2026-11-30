@@ -4,7 +4,7 @@ import pg from 'pg';
 import { PRODUCT_INFO } from '@project/domain';
 import { CollectionsService, LendingService } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
-import { Auth } from '../auth/decorators.js';
+import { Auth, Public } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
 import { PG_POOL } from '../infra.module.js';
 
@@ -30,6 +30,26 @@ const ProfileBody = z.object({
 
 /** Statuses after which the name on record is on a contract and can only be changed by staff. */
 const NAME_LOCKED = `status NOT IN ('applied', 'declined', 'withdrawn')`;
+
+/**
+ * Public: what is open right now, for the signed-out landing page. Names and one-line summaries
+ * only; nothing about any person. Rate-limited by the WAF like every route.
+ */
+@Controller()
+export class PublicProductsController {
+  constructor(@Inject(PG_POOL) private readonly pool: pg.Pool) {}
+
+  @Public()
+  @Get('products')
+  async products() {
+    const { rows } = await this.pool.query<{ product_code: string }>(`SELECT product_code FROM product_setting WHERE live ORDER BY product_code`);
+    const live = rows.map((r) => r.product_code);
+    return {
+      products: live.filter((c): c is keyof typeof PRODUCT_INFO => c in PRODUCT_INFO).map((c) => ({ productCode: c, ...PRODUCT_INFO[c] })),
+      deliveries: live.includes('dispatch'),
+    };
+  }
+}
 
 /** The borrower's own view. A person only ever sees accounts they hold. */
 @Controller('me')

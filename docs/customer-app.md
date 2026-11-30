@@ -6,10 +6,11 @@
 
 | Screen | What it shows / does |
 |---|---|
-| Sign in | Phone number, then the 6-digit SMS code. Stays signed in on the phone (see Sessions). |
+| Landing | Signed out at `/app/`: what is open now (live products from the public `GET /v1/products`, deliveries and riding when dispatch is live), how ride-to-own works (only while it is live), "pay nothing before you sign", support and the company's legal name and registered address from `brand.ts`. Every button goes to sign-in with a return path; after sign-in the customer lands where they were headed (only paths inside `/app/` are followed). |
+| Sign in | `/app/signin`. Phone number, then the 6-digit SMS code. Stays signed in on the phone (see Sessions). |
 | Your name | Required once before applying: full name as on their ID. It goes on agreements. |
-| Menu | Once signed in and named, a bottom bar: **Loan · Trips · Earnings · Profile**. Sub-screens keep their parent tab marked (Apply and Account under Loan; Send and Delivery under Trips). |
-| Loan (home) | Each account: product, status in plain words, missed payments and days overdue, next payment, amount left. Apply for something new. |
+| Menu | Once signed in and named, a bottom bar: **Home · Trips · Earnings · Profile**. Sub-screens keep their parent tab marked (Apply and Account under Home; Send and Delivery under Trips). |
+| Home | Each account: product, status in plain words, missed payments and days overdue, next payment, amount left. Then what we offer: live products (opening Apply with that product chosen), Send a parcel and Earn as a rider when deliveries are live (not shown to people who already ride). |
 | Trips | Active riders: an Online switch (sends the phone's position; refused without location), the current job (directions, call the sender before pickup and the recipient after, cash to collect, pickup and delivery codes checked against the phone's position), and jobs nearby with Accept (polled every 15 s, position sent every 30 s, only while the app is visible). Everyone: their parcels and Send a parcel, once deliveries are live. |
 | Earnings | Riders: available to withdraw, weekly payout day, Withdraw now with the fee (only with a ready bank account), commission owed from cash jobs and the limit that pauses cash jobs, earned today and this week (Lagos days, delivered jobs), loan share for riders with a ride-to-own account, recent activity. Pending riders: what is being checked and a link to upload a licence. Others: apply to ride (own bike or a financed bike by `FA-` reference), only once deliveries are live. |
 | Profile | Name and phone; rider number, status and bike; payout bank account (add or change, name-check status); ID documents (upload, status, reason if not accepted); help contacts; sign out. |
@@ -22,6 +23,7 @@ Before an agreement is signed, the app tells the customer not to pay anything.
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/v1/products` | **Public.** `{ products: [{ productCode, name, summary }], deliveries }`: what is live now. No personal data. |
 | GET | `/v1/me/products` | Live products with names and one-line descriptions (`PRODUCT_INFO` in `@project/domain`). |
 | POST | `/v1/me/profile` | `{ fullName }`: letters, spaces, `' . -`, first and last name. Refused with `name_locked` once any application is past review: the name is on terms and contracts, so staff change it. |
 | POST | `/v1/me/applications` | Needs a name (`profile_incomplete`). One open application per product (`application_open`, with its reference), enforced under a per-person lock so double taps cannot create two. |

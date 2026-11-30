@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { AppStack } from '../lib/app-stack.js';
 import { CoreStack } from '../lib/core-stack.js';
 import { DataStack } from '../lib/data-stack.js';
-import { EdgeStack, SPA_REWRITE } from '../lib/edge-stack.js';
+import { EdgeStack, ROOT_REDIRECT, SPA_REWRITE } from '../lib/edge-stack.js';
 import { NetworkStack } from '../lib/network-stack.js';
 import { STAGES, type StageSettings } from '../lib/stage.js';
 import { WafStack } from '../lib/waf-stack.js';
@@ -291,5 +291,24 @@ describe('customer documents', () => {
         }),
       ]),
     });
+  });
+});
+
+describe('root redirect function', () => {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const handler = new Function(`${ROOT_REDIRECT}; return handler;`)() as (e: { request: { uri: string } }) => {
+    uri?: string;
+    statusCode?: number;
+    headers?: { location: { value: string } };
+  };
+
+  it('sends the bare domain to the customer app', () => {
+    const r = handler({ request: { uri: '/' } });
+    expect(r.statusCode).toBe(302);
+    expect(r.headers?.location.value).toBe('/app/');
+  });
+
+  it.each(['/v1/health', '/v1/me', '/v1/products', '/favicon.ico'])('leaves %s to the API', (uri) => {
+    expect(handler({ request: { uri } }).uri).toBe(uri);
   });
 });

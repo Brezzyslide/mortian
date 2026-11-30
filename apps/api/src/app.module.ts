@@ -18,7 +18,7 @@ import { ContractErrorFilter, ContractsAdminController, SigningController } from
 import { InfraModule, type InfraOverrides } from './infra.module.js';
 import { ArrearsAdminController } from './lending/arrears-admin.controller.js';
 import { LendingAdminController } from './lending/lending-admin.controller.js';
-import { MeAccountsController } from './lending/me-accounts.controller.js';
+import { MeAccountsController, PublicProductsController } from './lending/me-accounts.controller.js';
 import { PaymentsAdminController } from './payments/payments-admin.controller.js';
 import { WebhooksController } from './payments/webhooks.controller.js';
 
@@ -49,6 +49,7 @@ export class AppModule {
         LendingAdminController,
         ArrearsAdminController,
         MeAccountsController,
+        PublicProductsController,
         ContractsAdminController,
         SigningController,
       ],

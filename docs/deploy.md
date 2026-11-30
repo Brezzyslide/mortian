@@ -81,3 +81,4 @@ The API refuses to start in production while SMS or collections are still sandbo
 
 Set the repository variable `GOOGLE_MAPS_KEY` (Settings → Secrets and variables → Actions → Variables) to the browser key. It is built into the customer app, so it is public by design: restrict it in Google Cloud to the staging and production addresses (`https://<domain>/*`) and to Maps JavaScript, Places (New) and Geocoding, with daily quotas. Without it the customer app works without the map.
 
+The bare domain (`/`) redirects to `/app/` with a CloudFront Function (`RootRedirect`) on the default behaviour; every other path reaches the API unchanged.

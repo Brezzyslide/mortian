@@ -88,6 +88,14 @@ describe('motorcycle ride-to-own over HTTP', () => {
     await http.get('/v1/me/products').set(bearer('uw')).expect(403);
   });
 
+  it('lists live products without signing in, and nothing about anyone', async () => {
+    const r = await http.get('/v1/products').expect(200);
+    expect(r.body).toEqual({
+      products: [{ productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: expect.stringContaining('daily') }],
+      deliveries: false,
+    });
+  });
+
   it('needs a full name before applying, and rejects nonsense names', async () => {
     const r = await http.post('/v1/me/applications').set(bearer('rider')).send({ productCode: 'motorcycle_ride_to_own' }).expect(409);
     expect(r.body.error).toBe('profile_incomplete');
