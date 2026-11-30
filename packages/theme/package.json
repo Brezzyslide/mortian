@@ -1,0 +1,14 @@
+{
+  "name": "@project/theme",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared look: colours, type, spacing and the self-hosted display font, as CSS. Imported by the customer app, signing page and console.",
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./fonts.css": "./fonts.css"
+  },
+  "files": [
+    "tokens.css",
+    "fonts.css"
+  ]
+}

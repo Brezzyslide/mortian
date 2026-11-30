@@ -17,7 +17,7 @@ export function SignaturePad({ onChange }: { onChange: (pngBase64: string | null
     ctx.scale(ratio, ratio);
     ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#111';
+    ctx.strokeStyle = '#16161a';
   }, []);
 
   const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
