@@ -1,12 +1,14 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { kobo, type Kobo } from '@project/domain';
 import {
   InvalidWebhookPayloadError,
   InvalidWebhookSignatureError,
+  RefundRejectedError,
   type ChargePaid,
   type Checkout,
   type CheckoutCharge,
   type Point,
+  type RefundOutcome,
   type RouteEstimate,
   type Routes,
 } from '../ports.js';
@@ -44,6 +46,61 @@ export class SandboxCheckout implements Checkout {
     if (webhookSecret.length < 16) throw new Error('webhookSecret must be at least 16 characters');
   }
 
+  /** Refunds asked for, by our refund reference: lets tests prove a refund is never sent twice. */
+  readonly refunds: { refundReference: string; chargeReference: string; amount: Kobo; providerRefundId: string }[] = [];
+  private failNext: 'rejected' | 'unknown' | null = null;
+  /** The next refund request is refused ('rejected') or times out with no answer ('unknown'). */
+  failNextRefund(how: 'rejected' | 'unknown' = 'rejected'): void {
+    this.failNext = how;
+  }
+
+  async refund(input: { chargeReference: string; amount: Kobo; refundReference: string }): Promise<{ providerRefundId: string }> {
+    const fail = this.failNext;
+    this.failNext = null;
+    if (fail === 'rejected') throw new RefundRejectedError('sandbox: refund refused');
+    if (fail === 'unknown') {
+      // As if the provider made the refund but the answer never arrived.
+      this.refunds.push({ ...input, providerRefundId: `SBRF-${randomUUID()}` });
+      throw new Error('sandbox: no answer from the provider');
+    }
+    const providerRefundId = `SBRF-${randomUUID()}`;
+    this.refunds.push({ ...input, providerRefundId });
+    return { providerRefundId };
+  }
+
+  buildRefundWebhook(e: { providerRefundId: string; status: 'processed' | 'failed'; amountKobo: string; eventId: string; reason?: string }) {
+    const body = Buffer.from(JSON.stringify({ event: `refund.${e.status}`, ...e }));
+    return { body, headers: { 'content-type': 'application/json', [SANDBOX_SIGNATURE_HEADER]: this.sign(body) } };
+  }
+
+  parseRefundWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): RefundOutcome | null {
+    this.verify(rawBody, headers);
+    const b = this.json(rawBody);
+    if (b['event'] !== 'refund.processed' && b['event'] !== 'refund.failed') return null;
+    const id = b['providerRefundId'];
+    const amount = b['amountKobo'];
+    const ev = b['eventId'];
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_\-.]{1,100}$/.test(id)) throw new InvalidWebhookPayloadError('providerRefundId');
+    if (typeof amount !== 'string' || !/^[1-9][0-9]{0,17}$/.test(amount)) throw new InvalidWebhookPayloadError('amountKobo');
+    if (typeof ev !== 'string' || !/^[A-Za-z0-9_\-.]{1,100}$/.test(ev)) throw new InvalidWebhookPayloadError('eventId');
+    const reason = typeof b['reason'] === 'string' ? b['reason'].slice(0, 300) : null;
+    return { providerRefundId: id, status: b['event'] === 'refund.processed' ? 'processed' : 'failed', amount: kobo(BigInt(amount)), providerEventId: ev, failureReason: reason };
+  }
+
+  private verify(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): void {
+    const given = headers[SANDBOX_SIGNATURE_HEADER];
+    if (typeof given !== 'string' || !/^[0-9a-f]{128}$/.test(given)) throw new InvalidWebhookSignatureError();
+    if (!timingSafeEqual(Buffer.from(this.sign(rawBody), 'hex'), Buffer.from(given, 'hex'))) throw new InvalidWebhookSignatureError();
+  }
+
+  private json(rawBody: Buffer): Record<string, unknown> {
+    try {
+      return JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>;
+    } catch {
+      throw new InvalidWebhookPayloadError('not JSON');
+    }
+  }
+
   async createCharge(input: { reference: string; amount: Kobo }): Promise<CheckoutCharge> {
     return { reference: input.reference, payUrl: `sandbox://checkout/${input.reference}?amount=${input.amount}` };
   }
@@ -58,15 +115,8 @@ export class SandboxCheckout implements Checkout {
   }
 
   parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): ChargePaid | null {
-    const given = headers[SANDBOX_SIGNATURE_HEADER];
-    if (typeof given !== 'string' || !/^[0-9a-f]{128}$/.test(given)) throw new InvalidWebhookSignatureError();
-    if (!timingSafeEqual(Buffer.from(this.sign(rawBody), 'hex'), Buffer.from(given, 'hex'))) throw new InvalidWebhookSignatureError();
-    let b: Record<string, unknown>;
-    try {
-      b = JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>;
-    } catch {
-      throw new InvalidWebhookPayloadError('not JSON');
-    }
+    this.verify(rawBody, headers);
+    const b = this.json(rawBody);
     if (b['event'] !== 'charge.succeeded') return null;
     const ref = b['reference'];
     const amount = b['amountKobo'];

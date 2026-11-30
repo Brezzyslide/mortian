@@ -103,7 +103,7 @@ describe('staff sign-in and navigation', () => {
 
     const nav = await screen.findByRole('navigation');
     const links = within(nav).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
+    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
     expect(links).not.toContain('Payment exceptions'); // finance only
     expect(sessionStorage.getItem('console.refresh')).toBe('r');
   });
@@ -153,7 +153,7 @@ describe('staff sign-in and navigation', () => {
     render(<App />);
     expect(await screen.findByText('₦3,600,000.00', { selector: '.v' })).toBeInTheDocument();
     const links = within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets']);
+    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets']);
     await waitFor(() => expect(calls.some((c) => c.includes('/admin/lending/approvals'))).toBe(false));
   });
 });
@@ -334,7 +334,7 @@ describe('asset screens', () => {
     window.history.pushState({}, '', '/console/assets');
     render(<App />);
     expect(await screen.findByText('Bajaj Boxer (2026)')).toBeInTheDocument();
-    expect(within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent)).toEqual(['Deliveries', 'Riders', 'Delivery pricing', 'Assets']);
+    expect(within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent)).toEqual(['Deliveries', 'Delivery refunds', 'Riders', 'Delivery pricing', 'Assets']);
     await user.click(screen.getByRole('button', { name: 'Register an asset' }));
     await user.type(screen.getByLabelText('Make'), 'Bajaj');
     await user.type(screen.getByLabelText('Model'), 'Boxer');
@@ -632,5 +632,41 @@ describe('commission owed by a rider', () => {
     expect(screen.queryByRole('button', { name: 'Simulate payment (sandbox)' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Cancel link' }));
     expect(calls).toContain('POST /v1/admin/dispatch/settlements/RS-000001/cancel');
+  });
+});
+
+describe('delivery refunds', () => {
+  function setup(roles: string[], refunds: unknown[]) {
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 's1', kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/dispatch/refunds') return { status: 200, body: { refunds } };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/refunds');
+    render(<App />);
+  }
+  const base = { jobReference: 'DJ-000012', customerName: 'Bola', amountKobo: '150000', attempts: 1, providerRefundId: null, updatedAt: '2026-11-30T09:00:00Z', processedAt: null };
+
+  it('finance retries a failed refund; an unknown outcome warns against sending again and only a manager can resolve it', async () => {
+    const user = userEvent.setup();
+    setup(['finance'], [
+      { ...base, reference: 'RF-000001', status: 'failed', lastError: 'Provider: card closed' },
+      { ...base, reference: 'RF-000002', status: 'requesting', lastError: 'Outcome unknown: timeout' },
+    ]);
+    expect(await screen.findByText('Provider: card closed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(calls).toContain('POST /v1/admin/dispatch/refunds/RF-000001/retry');
+    expect(screen.getByText(/sending it again could refund twice/)).toBeInTheDocument();
+    expect(screen.getByText('A manager resolves this.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Provider has no record' })).toBeNull();
+  });
+
+  it('a manager records what the provider dashboard showed', async () => {
+    const user = userEvent.setup();
+    setup(['manager'], [{ ...base, reference: 'RF-000002', status: 'requesting', lastError: 'Outcome unknown: timeout' }]);
+    await user.type(await screen.findByLabelText('Note for RF-000002'), 'Not on Paystack dashboard');
+    await user.click(screen.getByRole('button', { name: 'Provider has no record' }));
+    expect(bodies['POST /v1/admin/dispatch/refunds/RF-000002/resolve']).toEqual({ providerRefundId: null, note: 'Not on Paystack dashboard' });
   });
 });

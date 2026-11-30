@@ -102,11 +102,39 @@ export interface ChargePaid {
   readonly providerEventId: string;
 }
 
+/**
+ * The provider definitely did not create the refund (it answered with a refusal), so it is safe
+ * to ask again. Any other error from refund() means the outcome is unknown.
+ */
+export class RefundRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RefundRejectedError';
+  }
+}
+
+/** A refund's final outcome, reported by the provider's webhook. */
+export interface RefundOutcome {
+  readonly providerRefundId: string;
+  readonly status: 'processed' | 'failed';
+  readonly amount: Kobo;
+  readonly providerEventId: string;
+  readonly failureReason: string | null;
+}
+
 export interface Checkout {
   readonly info: AdapterInfo;
   createCharge(input: { reference: string; amount: Kobo; customerPhone: string; description: string }): Promise<CheckoutCharge>;
   /** Signature checked over the raw bytes. Returns null for events that are not successful charges. */
   parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): ChargePaid | null;
+  /**
+   * Asks the provider to refund (part of) a charge to the customer's original payment method.
+   * Accepted is not done: the outcome arrives later by webhook. Providers do not dedupe refund
+   * requests, so the caller must never send the same refund twice.
+   */
+  refund(input: { chargeReference: string; amount: Kobo; refundReference: string }): Promise<{ providerRefundId: string }>;
+  /** Signature checked over the raw bytes. Returns null for events that are not refund outcomes. */
+  parseRefundWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): RefundOutcome | null;
 }
 
 // ---------- Payouts (transfers to bank accounts) ----------

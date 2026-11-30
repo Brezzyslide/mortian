@@ -1,6 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Checkout, Messaging, Point, Routes } from '@project/adapters';
-import { haversineMeters } from '@project/adapters';
+import type { Checkout, Messaging, Point, RefundOutcome, Routes } from '@project/adapters';
+import { haversineMeters, RefundRejectedError } from '@project/adapters';
 import { formatNaira, kobo } from '@project/domain';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
@@ -140,6 +140,33 @@ const settlementView = (r: SettlementRow) => ({
   createdAt: r.created_at,
   paidAt: r.paid_at,
   cancelledAt: r.cancelled_at,
+});
+
+
+interface RefundRow {
+  id: string;
+  reference: string;
+  job_id: string;
+  amount_kobo: string;
+  status: 'pending' | 'requesting' | 'processing' | 'processed' | 'failed';
+  attempts: number;
+  provider_refund_id: string | null;
+  last_error: string | null;
+  created_at: Date;
+  updated_at: Date;
+  processed_at: Date | null;
+}
+
+const refundView = (r: RefundRow) => ({
+  reference: r.reference,
+  amountKobo: BigInt(r.amount_kobo),
+  status: r.status,
+  attempts: r.attempts,
+  providerRefundId: r.provider_refund_id,
+  lastError: r.last_error,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  processedAt: r.processed_at,
 });
 
 export class DispatchService {
@@ -390,7 +417,10 @@ export class DispatchService {
    */
   async paymentReceived(rawBody: Buffer, headers: Record<string, string | string[] | undefined>) {
     const paid = this.checkout.parseWebhook(rawBody, headers);
-    if (!paid) return { outcome: 'ignored' as const };
+    if (!paid) {
+      const refund = this.checkout.parseRefundWebhook(rawBody, headers);
+      return refund ? this.refundOutcome(refund) : { outcome: 'ignored' as const };
+    }
     const provider = this.checkout.info.provider;
     return inTx(this.pool, async (tx) => {
       const job = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE payment_reference = $1 FOR UPDATE', [paid.reference])).rows[0];
@@ -592,7 +622,15 @@ export class DispatchService {
       cancelReason: j.cancel_reason,
       // Only while it can still be paid.
       payUrl: j.status === 'awaiting_payment' ? j.pay_url : null,
+      refund: await this.customerRefund(j.id),
     };
+  }
+
+  /** What the customer sees of a refund: done, or on its way (failures are finance's to chase). */
+  private async customerRefund(jobId: string) {
+    const r = (await this.pool.query<{ amount_kobo: string; status: string; processed_at: Date | null }>('SELECT amount_kobo, status, processed_at FROM dispatch_refund WHERE job_id = $1', [jobId])).rows[0];
+    if (!r) return null;
+    return { amountKobo: r.amount_kobo, status: r.status === 'processed' ? ('refunded' as const) : ('in_progress' as const), refundedAt: r.processed_at };
   }
 
   /** Whether customers can book deliveries now (the product's live flag). */
@@ -608,19 +646,28 @@ export class DispatchService {
 
   /** The customer cancels before pickup. A paid job's fare becomes a refund owed to them. */
   async cancelByCustomer(customerId: string, reference: string, reason: string) {
-    return inTx(this.pool, async (tx) => {
+    const r = await inTx(this.pool, async (tx) => {
       const job = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE reference = $1 AND customer_id = $2 FOR UPDATE', [reference, customerId])).rows[0];
       if (!job) throw new DispatchError('not_found');
       return this.cancelTx(tx, job, customerId, reason);
     });
+    return this.afterCancel(r);
   }
 
   async cancelByStaff(reference: string, staffId: string, reason: string) {
-    return inTx(this.pool, async (tx) => {
+    const r = await inTx(this.pool, async (tx) => {
       const job = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE reference = $1 FOR UPDATE', [reference])).rows[0];
       if (!job) throw new DispatchError('not_found');
       return this.cancelTx(tx, job, staffId, reason);
     });
+    return this.afterCancel(r);
+  }
+
+  /** A paid job's refund is asked for straight after the cancel commits; failure never undoes the cancel. */
+  private async afterCancel(r: { reference: string; status: string; refundKobo: string; refundReference: string | null }) {
+    if (!r.refundReference) return r;
+    const refund = await this.requestRefund(r.refundReference, null).catch(() => null);
+    return { ...r, refundStatus: refund?.status ?? 'pending' };
   }
 
   private async cancelTx(tx: Queryable, job: JobRow, actorId: string, reason: string) {
@@ -628,6 +675,7 @@ export class DispatchService {
       throw new DispatchError('invalid_status', job.status === 'picked_up' ? 'The parcel has been picked up and cannot be cancelled' : `Job is ${job.status}`);
     }
     let refundKobo = '0';
+    let refundReference: string | null = null;
     const paid = (await tx.query<{ paid_entry_id: string | null }>('SELECT paid_entry_id FROM dispatch_job WHERE id = $1', [job.id])).rows[0]!.paid_entry_id;
     if (paid) {
       await postEntryInTx(tx, {
@@ -642,10 +690,124 @@ export class DispatchService {
         ],
       });
       refundKobo = job.fare_kobo;
+      refundReference = (
+        await tx.query<{ reference: string }>(
+          `INSERT INTO dispatch_refund (job_id, amount_kobo, status, created_at, updated_at) VALUES ($1, $2, 'pending', $3, $3) RETURNING reference`,
+          [job.id, job.fare_kobo, this.clock()],
+        )
+      ).rows[0]!.reference;
     }
     await tx.query(`UPDATE dispatch_job SET status = 'cancelled', cancelled_at = $2, cancel_reason = $3 WHERE id = $1`, [job.id, this.clock(), reason]);
     await this.event(tx, job.id, 'cancelled', actorId, null, { reason, refundKobo });
-    return { reference: job.reference, status: 'cancelled', refundKobo };
+    return { reference: job.reference, status: 'cancelled', refundKobo, refundReference };
+  }
+
+
+  // ---------------- refunds of cancelled paid jobs ----------------
+
+  /**
+   * Asks the provider to refund. The refund is first claimed ('requesting') so two callers can
+   * never both send it. A definite refusal puts it back to 'pending' (safe to retry); an unknown
+   * outcome leaves it 'requesting' with the error, for someone to check with the provider before
+   * anything is retried. No-op unless the refund is pending or failed.
+   */
+  async requestRefund(refundReference: string, staffId: string | null) {
+    const claimed = (
+      await this.pool.query<RefundRow>(
+        `UPDATE dispatch_refund SET status = 'requesting', attempts = attempts + 1, updated_at = $2
+          WHERE reference = $1 AND status IN ('pending', 'failed') RETURNING *`,
+        [refundReference, this.clock()],
+      )
+    ).rows[0];
+    if (!claimed) return this.refundView(refundReference);
+    const job = (await this.pool.query<{ reference: string; payment_reference: string }>('SELECT reference, payment_reference FROM dispatch_job WHERE id = $1', [claimed.job_id])).rows[0]!;
+    if (staffId) {
+      await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.refund_retried', subjectType: 'dispatch_refund', subjectId: claimed.reference, details: { attempt: claimed.attempts } });
+    }
+    try {
+      const { providerRefundId } = await this.checkout.refund({
+        chargeReference: job.payment_reference,
+        amount: kobo(BigInt(claimed.amount_kobo)),
+        // A fresh reference per attempt: the provider must never see one refund twice.
+        refundReference: `${claimed.reference}-${claimed.attempts}`,
+      });
+      await this.pool.query(`UPDATE dispatch_refund SET status = 'processing', provider_refund_id = $2, last_error = NULL, updated_at = $3 WHERE id = $1`, [claimed.id, providerRefundId, this.clock()]);
+    } catch (e) {
+      const msg = (e as Error).message.slice(0, 300);
+      if (e instanceof RefundRejectedError) {
+        await this.pool.query(`UPDATE dispatch_refund SET status = 'pending', last_error = $2, updated_at = $3 WHERE id = $1`, [claimed.id, `Refused: ${msg}`, this.clock()]);
+      } else {
+        await this.pool.query(`UPDATE dispatch_refund SET last_error = $2, updated_at = $3 WHERE id = $1`, [claimed.id, `Outcome unknown: ${msg}. Check the provider dashboard before retrying.`, this.clock()]);
+      }
+      throw e;
+    }
+    return this.refundView(refundReference);
+  }
+
+  /**
+   * After someone checked the provider about a refund whose outcome was unknown: either the
+   * provider has it (give its refund id; it becomes 'processing') or it does not (back to
+   * 'pending', safe to ask again). Managers only, audited.
+   */
+  async resolveUnknownRefund(refundReference: string, staffId: string, providerRefundId: string | null, note: string) {
+    const { rows } = await this.pool.query<RefundRow>(
+      providerRefundId
+        ? `UPDATE dispatch_refund SET status = 'processing', provider_refund_id = $2, last_error = NULL, updated_at = $3 WHERE reference = $1 AND status = 'requesting' RETURNING *`
+        : `UPDATE dispatch_refund SET status = 'pending', last_error = NULL, updated_at = $3 WHERE reference = $1 AND status = 'requesting' AND $2::text IS NULL RETURNING *`,
+      [refundReference, providerRefundId, this.clock()],
+    );
+    if (!rows[0]) throw new DispatchError('invalid_status', 'Only a refund whose outcome is unknown can be resolved');
+    await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.refund_resolved', subjectType: 'dispatch_refund', subjectId: refundReference, details: { providerRefundId, note } });
+    return this.refundView(refundReference);
+  }
+
+  /** The provider's verdict. Processed moves the money in our books, once; failed waits for finance. */
+  private async refundOutcome(ev: RefundOutcome) {
+    const provider = this.checkout.info.provider;
+    return inTx(this.pool, async (tx) => {
+      const r = (await tx.query<RefundRow>('SELECT * FROM dispatch_refund WHERE provider_refund_id = $1 FOR UPDATE', [ev.providerRefundId])).rows[0];
+      if (!r) return { outcome: 'ignored' as const };
+      if (r.status === 'processed') return { outcome: 'duplicate' as const, reference: r.reference };
+      if (r.status !== 'processing') return { outcome: 'ignored' as const, reference: r.reference };
+      if (ev.status === 'failed') {
+        await tx.query(`UPDATE dispatch_refund SET status = 'failed', last_error = $2, updated_at = $3 WHERE id = $1`, [r.id, `Provider: ${ev.failureReason ?? 'refund failed'}`, this.clock()]);
+        return { outcome: 'refund_failed' as const, reference: r.reference };
+      }
+      if (ev.amount !== BigInt(r.amount_kobo)) {
+        await tx.query(`UPDATE dispatch_refund SET last_error = $2, updated_at = $3 WHERE id = $1`, [r.id, `Provider reported ${ev.amount} kobo refunded, expected ${r.amount_kobo}: check before booking`, this.clock()]);
+        return { outcome: 'unmatched' as const, reference: r.reference };
+      }
+      const job = (await tx.query<{ reference: string }>('SELECT reference FROM dispatch_job WHERE id = $1', [r.job_id])).rows[0]!;
+      const { entryId } = await postEntryInTx(tx, {
+        idempotencyKey: `dsp-refund:${r.reference}`,
+        source: 'webhook',
+        actorId: `checkout:${provider}`,
+        occurredAt: this.clock(),
+        description: `Delivery ${job.reference} fare refunded to the customer (${r.reference})`,
+        lines: [
+          { account: dsp.refund(job.reference), side: 'debit', amount: kobo(BigInt(r.amount_kobo)) },
+          { account: dsp.clearing(provider), side: 'credit', amount: kobo(BigInt(r.amount_kobo)) },
+        ],
+      });
+      await tx.query(`UPDATE dispatch_refund SET status = 'processed', processed_entry_id = $2, processed_at = $3, last_error = NULL, updated_at = $3 WHERE id = $1`, [r.id, entryId, this.clock()]);
+      return { outcome: 'refunded' as const, reference: r.reference };
+    });
+  }
+
+  private async refundView(refundReference: string) {
+    const r = (await this.pool.query<RefundRow>('SELECT * FROM dispatch_refund WHERE reference = $1', [refundReference])).rows[0];
+    if (!r) throw new DispatchError('not_found');
+    return refundView(r);
+  }
+
+  /** Refunds not yet completed (or all), newest first, for finance. */
+  async refunds(open = true) {
+    const { rows } = await this.pool.query<RefundRow & { job_reference: string; customer_name: string | null }>(
+      `SELECT f.*, j.reference AS job_reference, p.full_name AS customer_name
+         FROM dispatch_refund f JOIN dispatch_job j ON j.id = f.job_id LEFT JOIN person p ON p.id = j.customer_id
+        ${open ? "WHERE f.status <> 'processed'" : ''} ORDER BY f.created_at DESC LIMIT 200`,
+    );
+    return rows.map((r) => ({ ...refundView(r), jobReference: r.job_reference, customerName: r.customer_name }));
   }
 
   // ---------------- rider jobs ----------------

@@ -107,4 +107,23 @@ export class PaymentsAdminController {
     });
     return this.dispatch.paymentReceived(raw, headers);
   }
+
+  /** Sandbox only: the provider's verdict on a refund that is processing. 404 with a real provider. */
+  @StaffRoles('manager', 'finance')
+  @Post('sandbox/refund-result')
+  @HttpCode(200)
+  async simulateRefundResult(@Body() body: unknown) {
+    if (!(this.checkout instanceof SandboxCheckout)) throw new NotFoundException();
+    const b = parseBody(z.object({ reference: z.string().regex(/^RF-\d{6,}$/), outcome: z.enum(['processed', 'failed']) }), body);
+    const r = (await this.dispatch.refunds(false)).find((x) => x.reference === b.reference);
+    if (!r || r.status !== 'processing' || !r.providerRefundId) throw new BadRequestException('Only a refund that is processing can get a result');
+    const { body: raw, headers } = this.checkout.buildRefundWebhook({
+      providerRefundId: r.providerRefundId,
+      status: b.outcome,
+      amountKobo: r.amountKobo.toString(),
+      eventId: `SIM-${randomUUID()}`,
+      reason: b.outcome === 'failed' ? 'sandbox: refund failed' : undefined,
+    });
+    return this.dispatch.paymentReceived(raw, headers);
+  }
 }

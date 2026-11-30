@@ -217,3 +217,33 @@ describe('a rider paying back commission owed from cash jobs, over HTTP', () => 
     await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '1', receiptNumber: 'RCPT-78' }).expect(409);
   });
 });
+
+describe('refunds over HTTP', () => {
+  it('a customer cancelling a paid delivery is refunded; finance sees it until the provider confirms', async () => {
+    const q = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
+    const b = await http
+      .post('/v1/me/dispatch/jobs')
+      .set(bearer('sender'))
+      .send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101' })
+      .expect(201);
+    await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('fin')).send({ reference: b.body.reference, amountKobo: q.body.fareKobo }).expect(200);
+    const c = await http.post(`/v1/me/dispatch/jobs/${b.body.reference}/cancel`).set(bearer('sender')).send({ reason: 'changed my mind' }).expect(200);
+    expect(c.body).toMatchObject({ status: 'cancelled', refundKobo: q.body.fareKobo, refundStatus: 'processing' });
+    expect((await http.get(`/v1/me/dispatch/jobs/${b.body.reference}`).set(bearer('sender')).expect(200)).body.refund).toMatchObject({ status: 'in_progress' });
+
+    await http.get('/v1/admin/dispatch/refunds').set(bearer('rider')).expect(403);
+    const open = await http.get('/v1/admin/dispatch/refunds').set(bearer('ops')).expect(200);
+    const r = open.body.refunds.find((x: { jobReference: string }) => x.jobReference === b.body.reference);
+    expect(r).toMatchObject({ status: 'processing', amountKobo: q.body.fareKobo });
+
+    await http.post(`/v1/admin/dispatch/refunds/${r.reference}/retry`).set(bearer('ops')).expect(403);
+    expect((await http.post(`/v1/admin/dispatch/refunds/${r.reference}/retry`).set(bearer('fin')).expect(200)).body.status).toBe('processing'); // no-op
+    await http.post(`/v1/admin/dispatch/refunds/${r.reference}/resolve`).set(bearer('fin')).send({ providerRefundId: null, note: 'checked' }).expect(403);
+
+    expect((await http.post('/v1/admin/payments/sandbox/refund-result').set(bearer('fin')).send({ reference: r.reference, outcome: 'processed' }).expect(200)).body).toMatchObject({ outcome: 'refunded' });
+    expect((await http.get(`/v1/me/dispatch/jobs/${b.body.reference}`).set(bearer('sender')).expect(200)).body.refund).toMatchObject({ status: 'refunded' });
+    expect((await http.get('/v1/admin/dispatch/refunds').set(bearer('fin')).expect(200)).body.refunds.some((x: { reference: string }) => x.reference === r.reference)).toBe(false);
+    expect((await http.get('/v1/admin/dispatch/refunds?all=1').set(bearer('fin')).expect(200)).body.refunds.find((x: { reference: string }) => x.reference === r.reference)).toMatchObject({ status: 'processed' });
+    await http.post('/v1/admin/payments/sandbox/refund-result').set(bearer('fin')).send({ reference: r.reference, outcome: 'failed' }).expect(400);
+  });
+});
