@@ -3,7 +3,9 @@ import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
-import { DeliveriesBlock, DeliveryView, SendParcel } from './Deliveries';
+import { DeliveryView, SendParcel } from './Deliveries';
+import { ProfileTab } from './Profile';
+import { EarningsTab, TripsTab } from './Rider';
 
 // ---------------- types ----------------
 
@@ -62,13 +64,7 @@ interface Statement {
   deposit: { required: string; paid: string; remaining: string } | null;
   asset: { description: string; idKind: string; identifier: string; plateNumber: string | null } | null;
 }
-interface Doc {
-  id: string;
-  kind: string;
-  status: 'submitted' | 'accepted' | 'rejected';
-  uploadedAt: string;
-  reviewNote: string | null;
-}
+const PER: Record<string, string> = { daily: 'day', weekly: 'week', fortnightly: 'fortnight', monthly: 'month' };
 
 
 /** What each status means for the customer, in plain words. */
@@ -90,15 +86,18 @@ export const STATUS: Record<string, { label: string; tone: 'good' | 'warn' | 'ba
 };
 const status = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as const, explain: '' };
 
-// ---------------- routing (no library: three screens) ----------------
+// ---------------- routing (no library) ----------------
 
-type Route = { name: 'home' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
+type Route = { name: 'home' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
 
 function parse(path: string): Route {
   const m = /^\/app\/accounts\/(FA-\d{6,})$/.exec(path);
   if (m) return { name: 'account', reference: m[1]! };
   if (path === '/app/apply') return { name: 'apply' };
   if (path === '/app/send') return { name: 'send' };
+  if (path === '/app/trips') return { name: 'trips' };
+  if (path === '/app/earnings') return { name: 'earnings' };
+  if (path === '/app/profile') return { name: 'profile' };
   const d = /^\/app\/deliveries\/(DJ-\d{6,})$/.exec(path);
   if (d) return { name: 'delivery', reference: d[1]! };
   return { name: 'home' };
@@ -134,6 +133,8 @@ export function App() {
     if (me === undefined) loadMe();
   }, [me, loadMe]);
 
+  const signOut = () => void logout().then(() => setMe(null));
+  const ready = !!me?.fullName;
   let body: ReactNode;
   if (me === undefined) body = <p className="muted">Loading…</p>;
   else if (me === null) body = <SignIn onDone={loadMe} />;
@@ -142,23 +143,50 @@ export function App() {
   else if (route.name === 'account') body = <Account reference={route.reference} go={go} />;
   else if (route.name === 'send') body = <SendParcel go={go} />;
   else if (route.name === 'delivery') body = <DeliveryView reference={route.reference} go={go} />;
+  else if (route.name === 'trips') body = <TripsTab go={go} />;
+  else if (route.name === 'earnings') body = <EarningsTab go={go} />;
+  else if (route.name === 'profile') body = <ProfileTab me={me} onSignOut={signOut} />;
   else body = <Home me={me} go={go} />;
 
   return (
-    <main>
+    <main className={ready ? 'with-tabs' : undefined}>
       <header>
         <strong onClick={() => me && go('/app/')}>{brand.name}</strong>
-        {me && (
-          <button className="link" onClick={() => void logout().then(() => setMe(null))}>
-            Sign out
-          </button>
-        )}
       </header>
       {body}
-      <footer className="muted">
-        Help: {brand.supportPhone} · {brand.supportEmail}
-      </footer>
+      {!ready && (
+        <footer className="muted">
+          Help: {brand.supportPhone} · {brand.supportEmail}
+        </footer>
+      )}
+      {ready && <TabBar active={TAB_OF[route.name]} go={go} />}
     </main>
+  );
+}
+
+// ---------------- tab bar ----------------
+
+type Tab = 'loan' | 'trips' | 'earnings' | 'profile';
+const TAB_OF: Record<Route['name'], Tab> = { home: 'loan', apply: 'loan', account: 'loan', trips: 'trips', send: 'trips', delivery: 'trips', earnings: 'earnings', profile: 'profile' };
+const TABS: { tab: Tab; label: string; path: string; icon: ReactNode }[] = [
+  { tab: 'loan', label: 'Loan', path: '/app/', icon: <path d="M4 7h16v11H4zM4 11h16M8 15h3" /> },
+  { tab: 'trips', label: 'Trips', path: '/app/trips', icon: <path d="M6 18a2.5 2.5 0 1 0 0-.01M18 18a2.5 2.5 0 1 0 0-.01M6 18l4-7h5l3 7M13 11l-2-4h-2" /> },
+  { tab: 'earnings', label: 'Earnings', path: '/app/earnings', icon: <path d="M4 18h16M7 15v-4M12 15V7M17 15v-6" /> },
+  { tab: 'profile', label: 'Profile', path: '/app/profile', icon: <path d="M12 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c1-3.5 3.8-5 7-5s6 1.5 7 5" /> },
+];
+
+function TabBar({ active, go }: { active: Tab; go: (p: string) => void }) {
+  return (
+    <nav className="tabbar" aria-label="Main">
+      {TABS.map((t) => (
+        <button key={t.tab} className={t.tab === active ? 'active' : undefined} aria-current={t.tab === active ? 'page' : undefined} onClick={() => go(t.path)}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {t.icon}
+          </svg>
+          {t.label}
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -298,87 +326,10 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
           </button>
         );
       })}
-      <DeliveriesBlock go={go} />
-      <Documents />
       <button className="secondary" onClick={() => go('/app/apply')}>
         Apply for something new
       </button>
     </section>
-  );
-}
-
-const DOC_KIND: Record<string, string> = {
-  national_id: 'National ID / NIN slip',
-  drivers_licence: "Driver's licence",
-  voters_card: "Voter's card",
-  passport: 'International passport',
-  proof_of_address: 'Proof of address (utility bill)',
-  other: 'Other',
-};
-const DOC_STATUS: Record<Doc['status'], { label: string; tone: string }> = {
-  submitted: { label: 'Being checked', tone: 'neutral' },
-  accepted: { label: 'Accepted', tone: 'good' },
-  rejected: { label: 'Not accepted', tone: 'bad' },
-};
-const PER: Record<string, string> = { daily: 'day', weekly: 'week', fortnightly: 'fortnight', monthly: 'month' };
-
-/** ID and proof of address: what was sent, what was accepted, and why anything was not. */
-function Documents() {
-  const [docs, setDocs] = useState<Doc[] | null>(null);
-  const [kind, setKind] = useState('national_id');
-  const [file, setFile] = useState<File | null>(null);
-  const [sent, setSent] = useState(false);
-  const a = useAction();
-  const load = useCallback(() => {
-    api<{ documents: Doc[] }>('/me/documents').then((r) => setDocs(r.documents)).catch(() => setDocs([]));
-  }, []);
-  useEffect(load, [load]);
-
-  return (
-    <div className="panel">
-      <h2>Your documents</h2>
-      <p className="small muted">We need a photo of your ID before we can approve an application. Make sure all four corners and the text are clear. Uploading the same type again replaces one that is still being checked.</p>
-      {docs?.map((d) => (
-        <div key={d.id} className="doc-row">
-          <div className="row">
-            <span>{DOC_KIND[d.kind] ?? d.kind}</span>
-            <span className={`badge ${DOC_STATUS[d.status].tone}`}>{DOC_STATUS[d.status].label}</span>
-          </div>
-          {d.status === 'rejected' && d.reviewNote && <div className="small bad-text">{d.reviewNote}. Please upload a new one.</div>}
-        </div>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!file) return;
-          void a.run(async () => {
-            await uploadFile(`/me/documents?kind=${kind}`, await shrinkImage(file));
-            setFile(null);
-            setSent(true);
-            (e.target as HTMLFormElement).reset();
-            load();
-          });
-        }}
-      >
-        <label>
-          Document
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            {Object.entries(DOC_KIND).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Photo or PDF
-          <input type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" onChange={(e) => (setFile(e.target.files?.[0] ?? null), setSent(false))} />
-        </label>
-        <button disabled={a.busy || !file}>{a.busy ? 'Uploading…' : 'Upload'}</button>
-      </form>
-      {sent && <div className="ok small">Uploaded. We will check it.</div>}
-      <ErrorBox error={a.error} />
-    </div>
   );
 }
 

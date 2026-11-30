@@ -8,7 +8,11 @@
 |---|---|
 | Sign in | Phone number, then the 6-digit SMS code. Stays signed in on the phone (see Sessions). |
 | Your name | Required once before applying: full name as on their ID. It goes on agreements. |
-| Home | ID documents: upload (camera or file), status, and the reason if one was not accepted. Each account: product, status in plain words, missed payments and days overdue, next payment, amount left. |
+| Menu | Once signed in and named, a bottom bar: **Loan · Trips · Earnings · Profile**. Sub-screens keep their parent tab marked (Apply and Account under Loan; Send and Delivery under Trips). |
+| Loan (home) | Each account: product, status in plain words, missed payments and days overdue, next payment, amount left. Apply for something new. |
+| Trips | Active riders: an Online switch (sends the phone's position; refused without location), the current job (directions, call the sender before pickup and the recipient after, cash to collect, pickup and delivery codes checked against the phone's position), and jobs nearby with Accept (polled every 15 s, position sent every 30 s, only while the app is visible). Everyone: their parcels and Send a parcel, once deliveries are live. |
+| Earnings | Riders: available to withdraw, weekly payout day, Withdraw now with the fee (only with a ready bank account), commission owed from cash jobs and the limit that pauses cash jobs, earned today and this week (Lagos days, delivered jobs), loan share for riders with a ride-to-own account, recent activity. Pending riders: what is being checked and a link to upload a licence. Others: apply to ride (own bike or a financed bike by `FA-` reference), only once deliveries are live. |
+| Profile | Name and phone; rider number, status and bike; payout bank account (add or change, name-check status); ID documents (upload, status, reason if not accepted); help contacts; sign out. |
 | Apply | Live products only. One tap sends the application; staff set price and terms after review. |
 | Account | Status and what it means; once approved, the terms in plain amounts (price, deposit, financed, repayments, interest, total cost) and, before handover, deposit paid and left to pay; the unit they hold (description, chassis/IMEI, plate); at-risk panel (amount to catch up or reactivate, penalty included, deadline, steps); repayment account with copy button; amount left, next payment, % paid; payment schedule; withdraw while under review. |
 

@@ -495,3 +495,38 @@ describe('refunding a cancelled paid delivery', () => {
     await expect(db.pool.query(`UPDATE dispatch_refund SET status = 'processed' WHERE reference = $1`, [p.refundReference])).rejects.toThrow(/cannot go from pending/);
   });
 });
+
+describe('rider earnings totals', () => {
+  async function deliverOne() {
+    const { customer, job } = await booked('cash');
+    const rider = await activeRider();
+    await svc.accept(rider, job.reference);
+    const v = await svc.customerView(customer, job.reference);
+    await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+    await svc.deliver(rider, job.reference, v.deliveryCode!, KARU);
+    return { rider, job };
+  }
+
+  it('counts what the rider earned today and this week (Lagos days), cash or in-app', async () => {
+    const saved = now;
+    try {
+      now = new Date('2026-12-02T09:00:00Z'); // Wednesday in Lagos
+      const { rider, job } = await deliverOne();
+      const earned = BigInt(job.fareKobo) - BigInt(job.fareKobo) / 5n;
+      let e = await svc.earnings(rider);
+      expect(e.today).toEqual({ earnedKobo: earned.toString(), trips: 1 });
+      expect(e.thisWeek).toEqual({ earnedKobo: earned.toString(), trips: 1 });
+
+      now = new Date('2026-12-03T23:30:00Z'); // already Friday 00:30 in Lagos
+      e = await svc.earnings(rider);
+      expect(e.today).toEqual({ earnedKobo: '0', trips: 0 });
+      expect(e.thisWeek.trips).toBe(1);
+
+      now = new Date('2026-12-07T08:00:00Z'); // next Monday: a new week
+      e = await svc.earnings(rider);
+      expect(e.thisWeek).toEqual({ earnedKobo: '0', trips: 0 });
+    } finally {
+      now = saved;
+    }
+  });
+});

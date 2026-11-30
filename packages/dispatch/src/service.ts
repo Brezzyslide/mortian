@@ -4,6 +4,7 @@ import { haversineMeters, RefundRejectedError } from '@project/adapters';
 import { formatNaira, kobo } from '@project/domain';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
+import { lagosDay } from './time.js';
 
 /** Dispatch book accounts. Nothing here ever touches the financing book. */
 export const dsp = {
@@ -1006,8 +1007,26 @@ export class DispatchService {
     );
     const pricing = await this.currentPricing();
     const debt = BigInt(r.earningsBalanceKobo) < 0n ? -BigInt(r.earningsBalanceKobo) : 0n;
+    // What the rider earned (fare less commission, cash or in-app) on jobs delivered today and
+    // since Monday, Lagos time.
+    const stats = (
+      await this.pool.query<{ today_kobo: string; today_trips: number; week_kobo: string; week_trips: number }>(
+        `WITH d AS (
+           SELECT (j.fare_kobo - j.commission_kobo) AS earned, (j.delivered_at AT TIME ZONE 'Africa/Lagos')::date AS day
+             FROM dispatch_job j WHERE j.rider_id = $1 AND j.status = 'delivered'
+              AND j.delivered_at >= $2::timestamptz - interval '8 days')
+         SELECT coalesce(sum(earned) FILTER (WHERE day = $3::date), 0)::text AS today_kobo,
+                count(*) FILTER (WHERE day = $3::date)::int AS today_trips,
+                coalesce(sum(earned) FILTER (WHERE day >= date_trunc('week', $3::date)::date), 0)::text AS week_kobo,
+                count(*) FILTER (WHERE day >= date_trunc('week', $3::date)::date)::int AS week_trips
+           FROM d`,
+        [riderId, this.clock(), lagosDay(this.clock())],
+      )
+    ).rows[0]!;
     return {
       balanceKobo: r.earningsBalanceKobo,
+      today: { earnedKobo: stats.today_kobo, trips: stats.today_trips },
+      thisWeek: { earnedKobo: stats.week_kobo, trips: stats.week_trips },
       cashBlocked: pricing ? debt > pricing.cashDebtLimitKobo : false,
       cashDebtLimitKobo: pricing?.cashDebtLimitKobo.toString() ?? null,
       entries: rows,

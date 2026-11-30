@@ -238,6 +238,7 @@ describe('before handover', () => {
       }
       return undefined;
     };
+    window.history.pushState({}, '', '/app/profile');
     render(<App />);
     expect(await screen.findByText(/Photo is blurred. Please upload a new one./)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Document'), 'drivers_licence');
@@ -278,13 +279,15 @@ describe('sending a parcel', () => {
     });
   }
 
-  it('the home screen offers it only once deliveries are live', async () => {
+  it('the Trips tab offers it only once deliveries are live', async () => {
     setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
     let live = false;
     handler = (path) =>
       path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/me/documents' ? { status: 200, body: { documents: [] } } : path === '/me/dispatch' ? { status: 200, body: { live } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [JOB] } } : undefined;
+    const user = userEvent.setup();
     const { unmount } = render(<App />);
     await screen.findByText('Hello, Bola');
+    await user.click(screen.getByRole('button', { name: 'Trips' }));
     await waitFor(() => expect(calls.some((c) => c.path === '/me/dispatch')).toBe(true));
     expect(screen.queryByRole('button', { name: 'Send a parcel' })).toBeNull();
     unmount();
@@ -416,4 +419,243 @@ it('a cancelled paid delivery shows its refund on its way, then refunded', async
   done = true;
   render(<App />);
   expect(await screen.findByText('₦1,500.00 refunded')).toBeInTheDocument();
+});
+
+describe('tabs and the rider app', () => {
+  const RIDER = { personId: 'p1', reference: 'RD-000004', kind: 'financed', status: 'active', online: false, financeReference: 'FA-000007', statusNote: null, fullName: 'Bola Rider', phone: ME.phone, earningsBalanceKobo: '0' };
+  const OFFER = { reference: 'DJ-000031', paymentMethod: 'cash', fareKobo: '250000', earningKobo: '200000', pickupAddress: 'Mararaba junction', dropoffAddress: 'Karu market', tripMeters: 4200, toPickupMeters: 650 };
+  const CURRENT = {
+    reference: 'DJ-000031', status: 'accepted', paymentMethod: 'cash', fareKobo: '250000', earningKobo: '200000',
+    pickupAddress: 'Mararaba junction', pickupLat: 9.03, pickupLng: 7.6, dropoffAddress: 'Karu market', dropoffLat: 9.01, dropoffLng: 7.57,
+    recipientName: 'Ada Okafor', recipientPhone: null as string | null, packageNote: 'Shoe box', senderName: 'Tunde', senderPhone: '+2348030000001',
+  };
+  const EARNINGS = {
+    balanceKobo: '-150000', cashBlocked: false, cashDebtLimitKobo: '500000',
+    today: { earnedKobo: '400000', trips: 2 }, thisWeek: { earnedKobo: '1250000', trips: 6 },
+    entries: [{ occurredAt: '2026-11-30T10:00:00Z', description: 'Delivery DJ-000030', side: 'credit', amountKobo: '200000' }],
+  };
+  const PAYOUTS = {
+    availableKobo: '0', loanShareBps: 0, canSetLoanShare: true, bankAccount: null,
+    settings: { weeklyWeekday: 1, minPayoutKobo: '100000', instantEnabled: true, instantFeePaidByRider: true, maxLoanShareBps: 5000 },
+    instantRemainingTodayKobo: '5000000', instantFeeForAllKobo: '0', history: [],
+  };
+  const signedIn = () => setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+  function geolocate(ok = true) {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      geolocation: {
+        getCurrentPosition: (yes: (p: { coords: { latitude: number; longitude: number } }) => void, no: (e: { code: number; PERMISSION_DENIED: number }) => void) =>
+          ok ? yes({ coords: { latitude: 9.03, longitude: 7.6 } }) : no({ code: 1, PERMISSION_DENIED: 1 }),
+      },
+    });
+  }
+
+  it('a bottom menu moves between Loan, Trips, Earnings and Profile and marks where you are', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [] } } : path === '/me/documents' ? { status: 200, body: { documents: [] } } : undefined;
+    render(<App />);
+    await screen.findByText('Hello, Bola');
+    expect(screen.getByRole('button', { name: 'Loan' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByText('Your documents')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Trips' }));
+    expect(await screen.findByRole('heading', { name: 'Trips' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Send a parcel' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/trips');
+
+    await user.click(screen.getByRole('button', { name: 'Earnings' }));
+    expect(await screen.findByRole('heading', { name: 'Earn as a rider' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
+    expect(await screen.findByText('Your documents')).toBeInTheDocument();
+    expect(screen.getByText(ME.phone)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+  });
+
+  it('no menu before sign-in is finished', async () => {
+    handler = () => undefined;
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+  });
+
+  it('a rider goes online with their location, accepts a job, picks up and delivers with the codes', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    geolocate();
+    let rider = { ...RIDER };
+    let current: typeof CURRENT | null = null;
+    handler = (path, init) => {
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/rider') return { status: 200, body: rider };
+      if (path === '/me/dispatch') return { status: 200, body: { live: true } };
+      if (path === '/me/dispatch/jobs') return { status: 200, body: { jobs: [] } };
+      if (path === '/rider/online') return (rider = { ...rider, online: body.online }), { status: 204 };
+      if (path === '/rider/jobs/current') return { status: 200, body: { job: current } };
+      if (path === '/rider/jobs/available') return { status: 200, body: { jobs: [OFFER], cashBlocked: false } };
+      if (path === '/rider/jobs/DJ-000031/accept') return (current = { ...CURRENT }), { status: 200, body: {} };
+      if (path === '/rider/jobs/DJ-000031/pickup') {
+        if (body.code !== '123456') return { status: 409, body: { error: 'wrong_code', message: 'That code is not right' } };
+        current = { ...CURRENT, status: 'picked_up', recipientPhone: '+2348099999999' };
+        return { status: 200, body: { reference: 'DJ-000031', status: 'picked_up' } };
+      }
+      if (path === '/rider/jobs/DJ-000031/deliver') return (current = null), { status: 200, body: { status: 'delivered', collectCashKobo: '250000', earningKobo: '200000', flaggedFarFromDropoff: false } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/trips');
+    render(<App />);
+    const toggle = await screen.findByRole('switch', { name: 'Online' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await user.click(toggle);
+    expect(calls.find((c) => c.path === '/rider/online')?.body).toEqual({ online: true, lat: 9.03, lng: 7.6 });
+    expect(await screen.findByText('You are online')).toBeInTheDocument();
+
+    expect(await screen.findByText('From Mararaba junction')).toBeInTheDocument();
+    expect(screen.getByText('650 m to pickup · 4.2 km trip')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Accept DJ-000031' }));
+
+    expect(await screen.findByRole('heading', { name: 'Go to pickup' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+2348030000001');
+    expect(screen.getByRole('switch', { name: 'Online' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Pickup code from the sender'), '999999');
+    await user.click(screen.getByRole('button', { name: 'Confirm pickup' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That code is not right');
+    await user.clear(screen.getByLabelText('Pickup code from the sender'));
+    await user.type(screen.getByLabelText('Pickup code from the sender'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Confirm pickup' }));
+    expect(calls.filter((c) => c.path === '/rider/jobs/DJ-000031/pickup').at(-1)?.body).toEqual({ code: '123456', lat: 9.03, lng: 7.6 });
+
+    expect(await screen.findByRole('heading', { name: 'Deliver the parcel' })).toBeInTheDocument();
+    expect(screen.getByText(/Collect ₦2,500.00 in cash/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+2348099999999');
+    await user.type(screen.getByLabelText('Delivery code from the recipient'), '654321');
+    await user.click(screen.getByRole('button', { name: 'Confirm delivery' }));
+    expect(await screen.findByText('Delivered. You earned ₦2,000.00.')).toBeInTheDocument();
+  });
+
+  it('without location the rider stays offline and is told why', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    geolocate(false);
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 200, body: RIDER } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [] } } : path === '/rider/jobs/current' ? { status: 200, body: { job: null } } : undefined;
+    window.history.pushState({}, '', '/app/trips');
+    render(<App />);
+    await user.click(await screen.findByRole('switch', { name: 'Online' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Location is blocked for this site');
+    expect(calls.some((c) => c.path === '/rider/online')).toBe(false);
+  });
+
+  it('a rider owing too much commission is told cash jobs are hidden', async () => {
+    signedIn();
+    geolocate();
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 200, body: { ...RIDER, online: true } } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [] } } : path === '/rider/jobs/current' ? { status: 200, body: { job: null } } : path === '/rider/jobs/available' ? { status: 200, body: { jobs: [], cashBlocked: true } } : undefined;
+    window.history.pushState({}, '', '/app/trips');
+    render(<App />);
+    expect(await screen.findByText(/Cash jobs are hidden until you settle/)).toBeInTheDocument();
+    expect(screen.getByText(/No jobs right now/)).toBeInTheDocument();
+  });
+
+  it('earnings: today, this week, commission owed, no withdrawal without a bank account, loan share saved', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 200, body: RIDER } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/rider/earnings' ? { status: 200, body: EARNINGS } : path === '/rider/payouts' ? { status: 200, body: PAYOUTS } : path === '/rider/loan-share' ? { status: 204 } : undefined;
+    window.history.pushState({}, '', '/app/earnings');
+    render(<App />);
+    expect(await screen.findByText('₦4,000.00')).toBeInTheDocument();
+    expect(screen.getByText('2 trips')).toBeInTheDocument();
+    expect(screen.getByText('₦12,500.00')).toBeInTheDocument();
+    expect(screen.getByText('Commission you owe from cash jobs')).toBeInTheDocument();
+    expect(screen.getByText(/Cash jobs pause if this goes above ₦5,000.00/)).toBeInTheDocument();
+    expect(screen.getByText('Paid automatically every Monday.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Withdraw now' })).toBeDisabled();
+    expect(screen.getByText('Add your bank account in Profile to get paid.')).toBeInTheDocument();
+    expect(screen.getByText('Delivery DJ-000030')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Share of each payout'), '2000');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(calls.find((c) => c.path === '/rider/loan-share')?.body).toEqual({ bps: 2000 });
+  });
+
+  it('a rider with a ready bank account withdraws everything available', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const ready = { ...PAYOUTS, availableKobo: '800000', instantFeeForAllKobo: '5000', bankAccount: { bankName: 'Sandbox Bank', accountNumberMasked: '******4321', accountName: 'BOLA RIDER', nameCheck: 'matched', usableFrom: '2026-11-01T00:00:00Z', reviewNote: null, ready: true } };
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 200, body: RIDER } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/rider/earnings' ? { status: 200, body: { ...EARNINGS, balanceKobo: '800000' } } : path === '/rider/payouts' ? { status: 200, body: ready } : undefined;
+    window.history.pushState({}, '', '/app/earnings');
+    render(<App />);
+    expect(await screen.findByText('Fee ₦50.00')).toBeInTheDocument();
+    expect(screen.queryByText('Commission you owe from cash jobs')).toBeNull();
+    handler = (path, init) => (path === '/rider/payouts' ? (init.method === 'POST' ? { status: 201, body: { payouts: [] } } : { status: 200, body: PAYOUTS }) : path === '/rider/earnings' ? { status: 200, body: EARNINGS } : undefined);
+    await user.click(screen.getByRole('button', { name: 'Withdraw now' }));
+    expect(calls.find((c) => c.path === '/rider/payouts' && c.method === 'POST')?.body).toEqual({});
+    expect(await screen.findByText(/Withdrawal sent/)).toBeInTheDocument();
+  });
+
+  it('someone who is not a rider applies with their financed bike reference', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let rider: unknown = null;
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch') return { status: 200, body: { live: true } };
+      if (path === '/me/rider' && init.method === 'POST') return (rider = { ...RIDER, status: 'pending' }), { status: 201, body: rider };
+      if (path === '/me/rider') return rider ? { status: 200, body: rider } : { status: 404, body: { error: 'not_a_rider' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/earnings');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Earn as a rider' });
+    await user.click(screen.getByLabelText('I am paying for a bike with you'));
+    await user.type(screen.getByLabelText('Account reference'), 'fa-12');
+    expect(screen.getByRole('button', { name: 'Apply to ride' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Account reference'), '3456');
+    await user.click(screen.getByRole('button', { name: 'Apply to ride' }));
+    expect(calls.find((c) => c.path === '/me/rider' && c.method === 'POST')?.body).toEqual({ kind: 'financed', financeReference: 'FA-123456' });
+    expect(await screen.findByRole('heading', { name: 'We are checking your application' })).toBeInTheDocument();
+  });
+
+  it('before deliveries open, no one is invited to ride', async () => {
+    signedIn();
+    handler = (path) => (path === '/me' ? { status: 200, body: ME } : path === '/me/dispatch' ? { status: 200, body: { live: false } } : path === '/me/rider' ? { status: 404, body: { error: 'not_a_rider' } } : undefined);
+    window.history.pushState({}, '', '/app/earnings');
+    render(<App />);
+    expect(await screen.findByText('Riding with us opens soon.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply to ride' })).toBeNull();
+  });
+
+  it('profile: a rider adds their payout bank account; the number must have 10 digits', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/rider') return { status: 200, body: RIDER };
+      if (path === '/me/documents') return { status: 200, body: { documents: [] } };
+      if (path === '/rider/payouts') return { status: 200, body: PAYOUTS };
+      if (path === '/rider/banks') return { status: 200, body: { banks: [{ code: '999', name: 'Sandbox Bank' }] } };
+      if (path === '/rider/bank-account' && init.method === 'POST')
+        return { status: 201, body: { bankName: 'Sandbox Bank', accountNumberMasked: '******4321', accountName: 'BOLA RIDER', nameCheck: 'matched', usableFrom: '2026-12-01T10:00:00Z', reviewNote: null, ready: false } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/profile');
+    render(<App />);
+    expect(await screen.findByText('Rider RD-000004')).toBeInTheDocument();
+    expect(screen.getByText('Riding a financed bike (FA-000007)')).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Sandbox Bank' });
+    await user.selectOptions(screen.getByLabelText('Bank'), '999');
+    await user.type(screen.getByLabelText('Account number'), '012345678');
+    expect(screen.getByRole('button', { name: 'Save account' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Account number'), '1');
+    await user.click(screen.getByRole('button', { name: 'Save account' }));
+    expect(calls.find((c) => c.path === '/rider/bank-account')?.body).toEqual({ bankCode: '999', accountNumber: '0123456781' });
+    expect(await screen.findByText('Sandbox Bank ******4321')).toBeInTheDocument();
+    expect(screen.getByText('Being checked')).toBeInTheDocument();
+  });
 });
