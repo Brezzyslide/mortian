@@ -71,6 +71,12 @@ export class DispatchController {
   constructor(@Inject(DispatchService) private readonly svc: DispatchService) {}
 
   // ----- customers -----
+  @Get('me/dispatch')
+  async dispatchStatus(@Auth() auth: AccessClaims) {
+    customer(auth);
+    return { live: await this.svc.isLive() };
+  }
+
   @Post('me/dispatch/quotes')
   @HttpCode(201)
   quote(@Body() body: unknown, @Auth() auth: AccessClaims) {

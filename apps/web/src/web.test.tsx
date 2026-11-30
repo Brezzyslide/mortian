@@ -249,3 +249,148 @@ describe('before handover', () => {
     expect(await screen.findByText('Being checked')).toBeInTheDocument();
   });
 });
+
+describe('sending a parcel', () => {
+  const JOB = {
+    reference: 'DJ-000012',
+    status: 'searching',
+    paymentMethod: 'cash',
+    fareKobo: '150000',
+    pickupAddress: 'Shop 4, Mararaba market',
+    dropoffAddress: 'Karu site, plot 12',
+    distanceMeters: 4200,
+    recipient: { name: 'Ada Okafor', phone: '+234 803 *** 0101' },
+    rider: null,
+    pickupCode: '482913',
+    deliveryCode: '730255',
+    createdAt: '2026-11-30T09:00:00Z',
+    deliveredAt: null,
+    cancelReason: null,
+    payUrl: null,
+  };
+
+  function geolocate(...spots: { lat: number; lng: number }[]) {
+    let i = 0;
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      geolocation: { getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number } }) => void) => ok({ coords: { latitude: spots[i]!.lat, longitude: spots[i++]!.lng } }) },
+    });
+  }
+
+  it('the home screen offers it only once deliveries are live', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let live = false;
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/me/documents' ? { status: 200, body: { documents: [] } } : path === '/me/dispatch' ? { status: 200, body: { live } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [JOB] } } : undefined;
+    const { unmount } = render(<App />);
+    await screen.findByText('Hello, Bola');
+    await waitFor(() => expect(calls.some((c) => c.path === '/me/dispatch')).toBe(true));
+    expect(screen.queryByRole('button', { name: 'Send a parcel' })).toBeNull();
+    unmount();
+    live = true;
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'Send a parcel' })).toBeInTheDocument();
+    expect(await screen.findByText('To Ada Okafor')).toBeInTheDocument();
+    expect(screen.getByText('Finding a rider')).toBeInTheDocument();
+  });
+
+  it('without a map: pickup and drop-off by phone location with a typed landmark, then price, recipient, cash, booked', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    geolocate({ lat: 9.0331, lng: 7.5835 }, { lat: 9.0169, lng: 7.5671 });
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch/quotes') return { status: 201, body: { quoteId: 'q-1', fareKobo: '150000', distanceMeters: 4200, expiresAt: new Date(Date.now() + 600_000).toISOString(), isPlaceholderPricing: true } };
+      if (path === '/me/dispatch/jobs' && init.method === 'POST') return { status: 201, body: { ...JOB, payUrl: null } };
+      if (path === '/me/dispatch/jobs/DJ-000012') return { status: 200, body: JOB };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/send');
+    render(<App />);
+    expect(await screen.findByText(/Map not available/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next: drop-off' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Use my location' }));
+    const pickupAddress = screen.getByLabelText(/Address the rider will see/);
+    await user.type(pickupAddress, 'Sh');
+    expect(screen.getByRole('button', { name: 'Next: drop-off' })).toBeDisabled(); // an address line is required
+    await user.type(pickupAddress, 'op 4, Mararaba market');
+    await user.click(screen.getByRole('button', { name: 'Next: drop-off' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Use my location' }));
+    await user.type(screen.getByLabelText(/Address the rider will see/), 'Karu site, plot 12');
+    await user.click(screen.getByRole('button', { name: 'See the price' }));
+    expect(calls.find((c) => c.path === '/me/dispatch/quotes')!.body).toEqual({
+      pickup: { lat: 9.0331, lng: 7.5835, address: 'Shop 4, Mararaba market' },
+      dropoff: { lat: 9.0169, lng: 7.5671, address: 'Karu site, plot 12' },
+    });
+    expect(await screen.findByText('₦1,500.00')).toBeInTheDocument();
+    expect(screen.getByText(/About 4\.2 km by road/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Recipient's name"), 'Ada Okafor');
+    await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
+    await user.type(screen.getByLabelText(/What is it/), 'Documents');
+    await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
+    expect(calls.find((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')!.body).toEqual({
+      quoteId: 'q-1',
+      paymentMethod: 'cash',
+      recipientName: 'Ada Okafor',
+      recipientPhone: '0803 555 0101',
+      packageNote: 'Documents',
+    });
+    expect(await screen.findByText('Delivery to Ada Okafor')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/deliveries/DJ-000012');
+    expect(screen.getByText('482913')).toBeInTheDocument();
+    expect(screen.getByText('730255')).toBeInTheDocument();
+  });
+
+  it('an old price is refreshed instead of booked', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    geolocate({ lat: 9.0331, lng: 7.5835 }, { lat: 9.0169, lng: 7.5671 });
+    let quotes = 0;
+    handler = (path) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch/quotes')
+        return (quotes++, { status: 201, body: { quoteId: `q-${quotes}`, fareKobo: quotes === 1 ? '150000' : '160000', distanceMeters: 4200, expiresAt: new Date(Date.now() + (quotes === 1 ? -1000 : 600_000)).toISOString(), isPlaceholderPricing: false } });
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/send');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Use my location' }));
+    await user.type(screen.getByLabelText(/Address the rider will see/), 'Mararaba market');
+    await user.click(screen.getByRole('button', { name: 'Next: drop-off' }));
+    await user.click(await screen.findByRole('button', { name: 'Use my location' }));
+    await user.type(screen.getByLabelText(/Address the rider will see/), 'Karu plot 12');
+    await user.click(screen.getByRole('button', { name: 'See the price' }));
+    await user.type(await screen.findByLabelText("Recipient's name"), 'Ada Okafor');
+    await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
+    await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('more than 10 minutes old');
+    expect(screen.getByRole('button', { name: 'Book for ₦1,600.00' })).toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')).toBe(false);
+  });
+
+  it('a delivery awaiting payment offers the pay link; a delivery can be cancelled with a reason before pickup', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let status = 'awaiting_payment';
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch/jobs/DJ-000012')
+        return { status: 200, body: { ...JOB, status, paymentMethod: 'in_app', payUrl: status === 'awaiting_payment' ? 'https://checkout.example/pay/DJ-000012' : null, cancelReason: status === 'cancelled' ? 'No longer needed' : null } };
+      if (path === '/me/dispatch/jobs/DJ-000012/cancel' && init.method === 'POST') return (status = 'cancelled'), { status: 200, body: { reference: 'DJ-000012', status: 'cancelled', refundKobo: '0' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/deliveries/DJ-000012');
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'Pay ₦1,500.00' })).toHaveAttribute('href', 'https://checkout.example/pay/DJ-000012');
+    expect(screen.queryByText('730255')).toBeNull(); // no delivery code until it is paid
+    await user.click(screen.getByRole('button', { name: 'Cancel delivery' }));
+    await user.type(screen.getByLabelText('Why are you cancelling?'), 'No longer needed');
+    await user.click(screen.getByRole('button', { name: 'Cancel this delivery' }));
+    expect(calls.find((c) => c.path === '/me/dispatch/jobs/DJ-000012/cancel')!.body).toEqual({ reason: 'No longer needed' });
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument();
+    expect(screen.getByText('Reason: No longer needed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel delivery' })).toBeNull();
+  });
+});

@@ -51,6 +51,28 @@ const WEB_CSP = [
 ].join('; ');
 
 /**
+ * Customer app only: also allows Google Maps (delivery booking), using Google's published
+ * allowlist CSP for the Maps JavaScript API. A nonce-based policy is stricter but needs a
+ * per-request nonce in the HTML, which a static S3 site cannot give. The console and signing
+ * page keep WEB_CSP. See developers.google.com/maps/documentation/javascript/content-security-policy.
+ */
+const GOOGLE = 'https://*.googleapis.com https://*.gstatic.com *.google.com';
+const APP_CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${GOOGLE} https://*.ggpht.com *.googleusercontent.com 'unsafe-eval' blob:`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", // the map injects inline styles
+  `img-src 'self' ${GOOGLE} *.googleusercontent.com data: blob:`,
+  `connect-src 'self' ${GOOGLE} data: blob:`,
+  "font-src 'self' https://fonts.gstatic.com",
+  'frame-src *.google.com',
+  'worker-src blob:',
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
+/**
  * One public HTTPS address for the API (/v1/*) and the staff console (/console/*), so the console
  * calls the API same-origin and tokens never cross domains. CloudFront reaches the internal load
  * balancer through a VPC origin; the console comes from a private bucket readable only by this
@@ -101,6 +123,18 @@ export class EdgeStack extends Stack {
       },
     });
 
+    // The Maps key is restricted to our site by HTTP referrer, so the customer app sends its
+    // origin (never the path) to other sites; the console and signing page send nothing.
+    const appHeaders = new cloudfront.ResponseHeadersPolicy(this, 'AppHeaders', {
+      securityHeadersBehavior: {
+        contentSecurityPolicy: { contentSecurityPolicy: APP_CSP, override: true },
+        contentTypeOptions: { override: true },
+        frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
+        referrerPolicy: { referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN, override: true },
+        strictTransportSecurity: { accessControlMaxAge: Duration.days(365), includeSubdomains: true, override: true },
+      },
+    });
+
     const webOrigin = origins.S3BucketOrigin.withOriginAccessControl(site);
 
     this.distribution = new cloudfront.Distribution(this, 'Api', {
@@ -123,7 +157,7 @@ export class EdgeStack extends Stack {
             origin: webOrigin,
             viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-            responseHeadersPolicy: consoleHeaders,
+            responseHeadersPolicy: prefix === 'app' ? appHeaders : consoleHeaders,
             functionAssociations: [{ function: spaRewrite, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
           },
         ]),

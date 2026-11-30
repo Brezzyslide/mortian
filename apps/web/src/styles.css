@@ -44,3 +44,17 @@ footer { margin-top: 24px; font-size: 13px; }
 select { font: inherit; padding: 12px; border: 1px solid #c8ced6; border-radius: 8px; background: #fff; color: #16191d; }
 .doc-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-top: 1px solid #eef0f3; }
 .bad-text { color: #b42318; }
+
+/* ---- deliveries ---- */
+.map { width: 100%; height: 280px; border-radius: 10px; margin: 8px 0; background: #e8ecef; }
+fieldset.place { border: 1px solid #dde2e6; border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+fieldset.place legend { font-weight: 600; padding: 0 4px; }
+.place-search gmp-place-autocomplete { width: 100%; }
+.steps { display: flex; gap: 14px; padding: 0; list-style: none; }
+.steps li.current { color: inherit; font-weight: 600; }
+.code { font-size: 28px; letter-spacing: 4px; font-variant-numeric: tabular-nums; }
+.big { font-size: 22px; }
+label.radio { display: flex; gap: 8px; align-items: center; font-weight: normal; }
+a.button { display: inline-block; text-align: center; text-decoration: none; padding: 14px 16px; border-radius: 10px; background: #1f4e79; color: #fff; font-weight: 600; min-height: 48px; box-sizing: border-box; }
+a.button.secondary { background: #e8eef5; color: #1f4e79; min-height: 40px; padding: 8px 14px; }
+.notice { background: #fff6e0; border: 1px solid #f0d48a; border-radius: 10px; padding: 10px 12px; margin: 8px 0; }

@@ -79,10 +79,15 @@ Placeholder rules: Monday weekly payout, ₦1,000 minimum, instant on with the r
 
 Fees follow Paystack's published Nigerian transfer pricing (₦10 up to ₦5,000, ₦25 up to ₦50,000, ₦50 above, plus ₦50 stamp duty from ₦10,000); the sandbox charges the same so test books are realistic.
 
+## Customer booking (customer app)
+
+Home → **Send a parcel** (shown only while the dispatch product is live): pickup, then drop-off, each chosen by dropping a pin on a Google map, "Use my location", or searching an address (Places autocomplete, Nigeria only). The pin is what counts; the customer edits the address line the rider reads and adds a landmark. Then the price (holds 10 minutes; an expired one is refreshed rather than booked), recipient name and phone, what it is, and cash or pay now. The delivery page shows the status (refreshing every 15 seconds while moving), the pickup code to give the rider, the delivery code texted to the recipient, the rider with a call button, the pay link while unpaid (kept on the job so it survives leaving the page), and cancel with a reason before pickup.
+
+Billable Google calls per booking: two map loads, one reverse geocode per pin, an autocomplete session only if the customer searches. Distance and fares never call Google (the `Routes` port estimates them). Without a maps key the screens still work without the map.
+
 ## Not yet built
 
 - Paying refunds owed to customers for cancelled paid jobs (the liability is recorded; the transfer is not built).
 - Banking the office cash (`dsp:cash:office`) and reconciling it to bank deposits.
-- **Customer booking screens** in the app: need address search and a map pin, i.e. a maps provider.
 - **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
