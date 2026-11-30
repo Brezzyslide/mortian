@@ -267,6 +267,7 @@ describe('sending a parcel', () => {
     deliveredAt: null,
     cancelReason: null,
     payUrl: null,
+    refund: null,
   };
 
   function geolocate(...spots: { lat: number; lng: number }[]) {
@@ -391,6 +392,28 @@ describe('sending a parcel', () => {
     expect(calls.find((c) => c.path === '/me/dispatch/jobs/DJ-000012/cancel')!.body).toEqual({ reason: 'No longer needed' });
     expect(await screen.findByText('Cancelled')).toBeInTheDocument();
     expect(screen.getByText('Reason: No longer needed')).toBeInTheDocument();
+    expect(screen.queryByText(/refund/i)).toBeNull(); // it was never paid
     expect(screen.queryByRole('button', { name: 'Cancel delivery' })).toBeNull();
   });
+});
+
+it('a cancelled paid delivery shows its refund on its way, then refunded', async () => {
+  setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+  let done = false;
+  const job = {
+    reference: 'DJ-000013', status: 'cancelled', paymentMethod: 'in_app', fareKobo: '150000', pickupAddress: 'A', dropoffAddress: 'B', distanceMeters: 4200,
+    recipient: { name: 'Ada Okafor', phone: '+234 803 *** 0101' }, rider: null, pickupCode: null, deliveryCode: null, createdAt: '2026-11-30T09:00:00Z',
+    deliveredAt: null, cancelReason: 'changed my mind', payUrl: null,
+  };
+  handler = (path) =>
+    path === '/me' ? { status: 200, body: ME }
+    : path === '/me/dispatch/jobs/DJ-000013' ? { status: 200, body: { ...job, refund: { amountKobo: '150000', status: done ? 'refunded' : 'in_progress', refundedAt: done ? '2026-12-02T10:00:00Z' : null } } }
+    : undefined;
+  window.history.pushState({}, '', '/app/deliveries/DJ-000013');
+  const { unmount } = render(<App />);
+  expect(await screen.findByText('Refund of ₦1,500.00 on its way')).toBeInTheDocument();
+  unmount();
+  done = true;
+  render(<App />);
+  expect(await screen.findByText('₦1,500.00 refunded')).toBeInTheDocument();
 });

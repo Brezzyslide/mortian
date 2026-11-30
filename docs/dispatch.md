@@ -37,6 +37,7 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Delivered, in-app | Dr `dsp:prepaid:<job>` / Cr `dsp:rider:<R-ref>` (fare − commission) / Cr `dsp:income:commission` |
 | Delivered, cash | Dr `dsp:rider:<R-ref>` / Cr `dsp:income:commission` (the rider kept the fare and owes the commission) |
 | Paid job cancelled before pickup | Dr `dsp:prepaid:<job>` / Cr `dsp:refund_payable:<job>` |
+| Refund confirmed by the provider | Dr `dsp:refund_payable:<job>` / Cr `dsp:clearing:<provider>` |
 | Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
 | Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
 
@@ -79,6 +80,12 @@ Placeholder rules: Monday weekly payout, ₦1,000 minimum, instant on with the r
 
 Fees follow Paystack's published Nigerian transfer pricing (₦10 up to ₦5,000, ₦25 up to ₦50,000, ₦50 above, plus ₦50 stamp duty from ₦10,000); the sandbox charges the same so test books are realistic.
 
+### Refunds
+
+A paid job cancelled before pickup (by the customer or staff) gets an `RF-…` refund, asked of the checkout provider straight after the cancel, back to the customer's original payment method. The books move only when the provider's webhook confirms it was processed. Statuses: `pending` (not sent: just cancelled, or the provider refused), `requesting` (one request in flight), `processing` (accepted, waiting for the webhook), `processed` (final), `failed` (the provider could not refund).
+
+Providers do not dedupe refund requests, so a refund is claimed before it is sent (two clicks send one request), every attempt uses a new reference, and an attempt whose outcome is unknown (timeout, crash) stays `requesting` and is never retried automatically: a manager checks the provider dashboard and records either the provider's refund id or that there is none (console → Delivery refunds). Finance retries `pending` and `failed` refunds there. A refund reported with a different amount is not booked. The customer sees "on its way" then "refunded". The database enforces the status order and that a processed refund never changes.
+
 ## Customer booking (customer app)
 
 Home → **Send a parcel** (shown only while the dispatch product is live): pickup, then drop-off, each chosen by dropping a pin on a Google map, "Use my location", or searching an address (Places autocomplete, Nigeria only). The pin is what counts; the customer edits the address line the rider reads and adds a landmark. Then the price (holds 10 minutes; an expired one is refreshed rather than booked), recipient name and phone, what it is, and cash or pay now. The delivery page shows the status (refreshing every 15 seconds while moving), the pickup code to give the rider, the delivery code texted to the recipient, the rider with a call button, the pay link while unpaid (kept on the job so it survives leaving the page), and cancel with a reason before pickup.
@@ -87,7 +94,6 @@ Billable Google calls per booking: two map loads, one reverse geocode per pin, a
 
 ## Not yet built
 
-- Paying refunds owed to customers for cancelled paid jobs (the liability is recorded; the transfer is not built).
 - Banking the office cash (`dsp:cash:office`) and reconciling it to bank deposits.
 - **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.

@@ -357,7 +357,15 @@ describe('recovering commission owed from cash jobs', () => {
     const failing = new DispatchService(
       db.pool,
       new SandboxRoutes(),
-      { info: checkout.info, parseWebhook: () => null, createCharge: async () => { throw new Error('provider down'); } },
+      {
+        info: checkout.info,
+        parseWebhook: () => null,
+        parseRefundWebhook: () => null,
+        refund: async () => ({ providerRefundId: 'x' }),
+        createCharge: async () => {
+          throw new Error('provider down');
+        },
+      },
       messaging,
       { codePepper: randomBytes(32) },
       clock,
@@ -365,5 +373,125 @@ describe('recovering commission owed from cash jobs', () => {
     const { rider } = await owing(150_000n);
     await expect(failing.sendSettlementLink(rider, staff)).rejects.toThrow('provider down');
     expect((await svc.sendSettlementLink(rider, staff)).amountKobo).toBe(150_000n);
+  });
+});
+
+describe('refunding a cancelled paid delivery', () => {
+  async function paidJob() {
+    const b = await booked('in_app');
+    expect(await pay(b.job.reference, b.job.fareKobo)).toMatchObject({ outcome: 'paid' });
+    return b;
+  }
+  const refundOf = async (jobRef: string) =>
+    (await db.pool.query(`SELECT f.* FROM dispatch_refund f JOIN dispatch_job j ON j.id = f.job_id WHERE j.reference = $1`, [jobRef])).rows[0];
+  function refundEvent(providerRefundId: string, status: 'processed' | 'failed', amountKobo: string, eventId = `evt-${++n}`) {
+    const w = checkout.buildRefundWebhook({ providerRefundId, status, amountKobo, eventId, reason: status === 'failed' ? 'card closed' : undefined });
+    return svc.paymentReceived(w.body, w.headers);
+  }
+
+  it('is asked for as soon as the customer cancels, and moves the books only when the provider confirms, once', async () => {
+    const { customer, job } = await paidJob();
+    const before = checkout.refunds.length;
+    const c = await svc.cancelByCustomer(customer, job.reference, 'changed my mind');
+    expect(c).toMatchObject({ status: 'cancelled', refundKobo: job.fareKobo, refundStatus: 'processing' });
+    expect(checkout.refunds).toHaveLength(before + 1);
+    const sent = checkout.refunds.at(-1)!;
+    expect(sent).toMatchObject({ chargeReference: job.reference, amount: BigInt(job.fareKobo), refundReference: `${c.refundReference}-1` });
+    expect(await accountBalance(db.pool, dsp.refund(job.reference))).toBe(-BigInt(job.fareKobo)); // owed to the customer
+    expect((await svc.customerView(customer, job.reference)).refund).toMatchObject({ status: 'in_progress', amountKobo: job.fareKobo });
+
+    expect(await refundEvent(sent.providerRefundId, 'processed', job.fareKobo, 'evt-rf-1')).toMatchObject({ outcome: 'refunded' });
+    expect(await refundEvent(sent.providerRefundId, 'processed', job.fareKobo, 'evt-rf-1')).toMatchObject({ outcome: 'duplicate' });
+    expect(await accountBalance(db.pool, dsp.refund(job.reference))).toBe(0n);
+    expect((await svc.customerView(customer, job.reference)).refund).toMatchObject({ status: 'refunded' });
+    expect(checkout.refunds).toHaveLength(before + 1);
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
+
+  it('an unpaid job has nothing to refund', async () => {
+    const { customer, job } = await booked('in_app');
+    const c = await svc.cancelByCustomer(customer, job.reference, 'no longer needed');
+    expect(c.refundReference).toBeNull();
+    expect(await refundOf(job.reference)).toBeUndefined();
+    expect((await svc.customerView(customer, job.reference)).refund).toBeNull();
+  });
+
+  it('a definite refusal waits as pending and can be retried; the retry uses a new reference', async () => {
+    const { job } = await paidJob();
+    checkout.failNextRefund('rejected');
+    const c = await svc.cancelByStaff(job.reference, staff, 'rider shortage');
+    expect(c.refundStatus).toBe('pending');
+    const r = await refundOf(job.reference);
+    expect(r).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(r.last_error).toMatch(/^Refused/);
+    const before = checkout.refunds.length;
+    expect(await svc.requestRefund(r.reference, staff)).toMatchObject({ status: 'processing', attempts: 2 });
+    expect(checkout.refunds).toHaveLength(before + 1);
+    expect(checkout.refunds.at(-1)!.refundReference).toBe(`${r.reference}-2`);
+  });
+
+  it('an unknown outcome is never retried automatically; a manager resolves it after checking the provider', async () => {
+    const { job } = await paidJob();
+    checkout.failNextRefund('unknown');
+    await svc.cancelByStaff(job.reference, staff, 'customer unreachable');
+    const r = await refundOf(job.reference);
+    expect(r.status).toBe('requesting');
+    expect(r.last_error).toMatch(/Outcome unknown/);
+    const before = checkout.refunds.length;
+    expect(await svc.requestRefund(r.reference, staff)).toMatchObject({ status: 'requesting' }); // no-op
+    expect(checkout.refunds).toHaveLength(before); // nothing sent again
+    // The provider dashboard shows the refund was made: record its id.
+    const made = checkout.refunds.at(-1)!.providerRefundId;
+    expect(await svc.resolveUnknownRefund(r.reference, staff, made, 'seen on provider dashboard')).toMatchObject({ status: 'processing' });
+    expect(await refundEvent(made, 'processed', job.fareKobo)).toMatchObject({ outcome: 'refunded' });
+    await expect(svc.resolveUnknownRefund(r.reference, staff, null, 'again')).rejects.toMatchObject({ code: 'invalid_status' });
+  });
+
+  it('if the provider has no record of it, it goes back to pending and is asked again', async () => {
+    const { job } = await paidJob();
+    checkout.failNextRefund('unknown');
+    await svc.cancelByStaff(job.reference, staff, 'customer unreachable');
+    const r = await refundOf(job.reference);
+    expect(await svc.resolveUnknownRefund(r.reference, staff, null, 'not on provider dashboard')).toMatchObject({ status: 'pending' });
+    expect(await svc.requestRefund(r.reference, staff)).toMatchObject({ status: 'processing', attempts: 2 });
+  });
+
+  it('a failed refund is shown to finance and can be retried; a wrong amount is not booked', async () => {
+    const { job } = await paidJob();
+    const c = await svc.cancelByStaff(job.reference, staff, 'out of area');
+    const first = checkout.refunds.at(-1)!.providerRefundId;
+    expect(await refundEvent(first, 'processed', '1')).toMatchObject({ outcome: 'unmatched' });
+    expect(await accountBalance(db.pool, dsp.refund(job.reference))).toBe(-BigInt(job.fareKobo));
+    expect(await refundEvent(first, 'failed', job.fareKobo)).toMatchObject({ outcome: 'refund_failed' });
+    const open = (await svc.refunds()).find((x) => x.reference === c.refundReference)!;
+    expect(open).toMatchObject({ status: 'failed', jobReference: job.reference });
+    expect(open.lastError).toContain('card closed');
+    await svc.requestRefund(c.refundReference!, staff);
+    const second = checkout.refunds.at(-1)!.providerRefundId;
+    expect(second).not.toBe(first);
+    expect(await refundEvent(first, 'processed', job.fareKobo)).toMatchObject({ outcome: 'ignored' }); // the old attempt
+    expect(await refundEvent(second, 'processed', job.fareKobo)).toMatchObject({ outcome: 'refunded' });
+    expect((await svc.refunds()).some((x) => x.reference === c.refundReference)).toBe(false);
+  });
+
+  it('two retries at the same moment send one request', async () => {
+    const { job } = await paidJob();
+    checkout.failNextRefund('rejected');
+    const c = await svc.cancelByStaff(job.reference, staff, 'duplicate booking');
+    const before = checkout.refunds.length;
+    await Promise.allSettled([svc.requestRefund(c.refundReference!, staff), svc.requestRefund(c.refundReference!, staff)]);
+    expect(checkout.refunds).toHaveLength(before + 1);
+  });
+
+  it('the database refuses changing a processed refund or skipping steps', async () => {
+    const { customer, job } = await paidJob();
+    const c = await svc.cancelByCustomer(customer, job.reference, 'test');
+    await refundEvent(checkout.refunds.at(-1)!.providerRefundId, 'processed', job.fareKobo);
+    await expect(db.pool.query(`UPDATE dispatch_refund SET status = 'failed' WHERE reference = $1`, [c.refundReference])).rejects.toThrow(/cannot go from processed|final/);
+    await expect(db.pool.query(`UPDATE dispatch_refund SET amount_kobo = 1 WHERE reference = $1`, [c.refundReference])).rejects.toThrow(/fixed/);
+    const other = await paidJob();
+    checkout.failNextRefund('rejected');
+    const p = await svc.cancelByStaff(other.job.reference, staff, 'test');
+    await expect(db.pool.query(`UPDATE dispatch_refund SET status = 'processed' WHERE reference = $1`, [p.refundReference])).rejects.toThrow(/cannot go from pending/);
   });
 });

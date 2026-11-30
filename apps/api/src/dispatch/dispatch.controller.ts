@@ -203,6 +203,41 @@ export class DispatchController {
     await this.svc.cancelSettlementLink(parseBody(z.string().regex(/^RS-\d{6,}$/), ref), auth.sub);
   }
 
+  /** Refunds of cancelled paid deliveries: open ones by default, everything with ?all=1. */
+  @StaffRoles('finance', 'dispatch_ops', 'manager')
+  @Get('admin/dispatch/refunds')
+  async refunds(@Query('all') all?: string) {
+    return { refunds: await this.svc.refunds(all !== '1') };
+  }
+
+  /**
+   * Ask the provider again (pending or failed only). Returns the refund as it now stands; when
+   * the provider refuses or does not answer, lastError says what happened.
+   */
+  @StaffRoles('finance', 'manager')
+  @Post('admin/dispatch/refunds/:ref/retry')
+  @HttpCode(200)
+  async retryRefund(@Param('ref') ref: string, @Auth() auth: AccessClaims) {
+    const reference = parseBody(z.string().regex(/^RF-\d{6,}$/), ref);
+    try {
+      return await this.svc.requestRefund(reference, auth.sub);
+    } catch {
+      return (await this.svc.refunds(false)).find((r) => r.reference === reference);
+    }
+  }
+
+  /** After checking the provider about a refund whose outcome was unknown. Managers only. */
+  @StaffRoles('manager')
+  @Post('admin/dispatch/refunds/:ref/resolve')
+  @HttpCode(200)
+  async resolveRefund(@Param('ref') ref: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(
+      z.object({ providerRefundId: z.string().trim().regex(/^[A-Za-z0-9_\-.]{1,100}$/).nullable(), note: z.string().trim().min(3).max(300) }),
+      body,
+    );
+    return this.svc.resolveUnknownRefund(parseBody(z.string().regex(/^RF-\d{6,}$/), ref), auth.sub, b.providerRefundId, b.note);
+  }
+
   /** Finance only: cash handed in at the office, against the receipt given to the rider. */
   @StaffRoles('finance')
   @Post('admin/dispatch/riders/:personId/office-cash')

@@ -19,6 +19,7 @@ import { Deliveries, DispatchPricing, Riders } from './pages/Dispatch';
 import { Payouts } from './pages/Payouts';
 import { SandboxInbox } from './pages/SandboxInbox';
 import { TestClock } from './pages/TestClock';
+import { Refunds } from './pages/Refunds';
 import { Customer, Customers } from './pages/Customers';
 import { Templates } from './pages/Templates';
 import { Tiers } from './pages/Tiers';
@@ -39,6 +40,7 @@ export const NAV: NavItem[] = [
   { to: '/arrears', label: 'Arrears', roles: ['collections', 'manager'], element: <Arrears /> },
   { to: '/exceptions', label: 'Payment exceptions', roles: ['finance'], element: <Exceptions /> },
   { to: '/deliveries', label: 'Deliveries', roles: ['dispatch_ops', 'finance', 'manager'], element: <Deliveries /> },
+  { to: '/refunds', label: 'Delivery refunds', roles: ['finance', 'dispatch_ops', 'manager'], element: <Refunds /> },
   { to: '/riders', label: 'Riders', roles: ['dispatch_ops', 'finance', 'manager'], element: <Riders /> },
   { to: '/payouts', label: 'Rider payouts', roles: ['finance', 'manager'], element: <Payouts /> },
   { to: '/delivery-pricing', label: 'Delivery pricing', roles: ['dispatch_ops', 'finance', 'manager'], element: <DispatchPricing /> },

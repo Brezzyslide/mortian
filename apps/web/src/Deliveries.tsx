@@ -19,6 +19,7 @@ export interface Delivery {
   deliveredAt: string | null;
   cancelReason: string | null;
   payUrl: string | null;
+  refund: { amountKobo: string; status: 'in_progress' | 'refunded'; refundedAt: string | null } | null;
 }
 
 export const DELIVERY_STATUS: Record<Delivery['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral'; explain: string }> = {
@@ -233,6 +234,22 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
           </div>
           {s.explain && <p>{s.explain}</p>}
           {d.status === 'cancelled' && d.cancelReason && <p className="muted">Reason: {d.cancelReason}</p>}
+          {d.refund && (
+            <div className="panel" role="status">
+              {d.refund.status === 'refunded' ? (
+                <>
+                  <strong>{naira(d.refund.amountKobo)} refunded</strong>
+                  {d.refund.refundedAt && <span className="small muted"> on {new Date(d.refund.refundedAt).toLocaleDateString('en-NG')}</span>}
+                  <div className="small muted">It goes back to the card or account you paid with. Banks can take a few days to show it.</div>
+                </>
+              ) : (
+                <>
+                  <strong>Refund of {naira(d.refund.amountKobo)} on its way</strong>
+                  <div className="small muted">To the card or account you paid with. This usually takes a few working days.</div>
+                </>
+              )}
+            </div>
+          )}
 
           {d.status === 'awaiting_payment' && d.payUrl && (
             <div className="panel">
