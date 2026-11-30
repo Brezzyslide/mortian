@@ -37,6 +37,14 @@ function handler(event) {
   return r;
 }`;
 
+/** CloudFront Function on the default (API) behaviour: the bare domain opens the customer app. */
+export const ROOT_REDIRECT = `
+function handler(event) {
+  var r = event.request;
+  if (r.uri === '/') return { statusCode: 302, statusDescription: 'Found', headers: { location: { value: '/app/' } } };
+  return r;
+}`;
+
 const WEB_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -89,8 +97,13 @@ export class EdgeStack extends Stack {
     const api = origins.VpcOrigin.withApplicationLoadBalancer(props.alb, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
     });
+    const rootRedirect = new cloudfront.Function(this, 'RootRedirect', {
+      runtime: cloudfront.FunctionRuntime.JS_2_0,
+      code: cloudfront.FunctionCode.fromInline(ROOT_REDIRECT),
+    });
     const apiBehavior: cloudfront.BehaviorOptions = {
       origin: api,
+      functionAssociations: [{ function: rootRedirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
       viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
       allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
       cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED, // every API response is per-user

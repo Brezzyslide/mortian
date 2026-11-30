@@ -5,7 +5,8 @@ import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveryView, SendParcel } from './Deliveries';
 import { ProfileTab } from './Profile';
-import { EarningsTab, TripsTab } from './Rider';
+import { EarningsTab, TripsTab, useRider } from './Rider';
+import { Landing, useOpenNow } from './Landing';
 
 // ---------------- types ----------------
 
@@ -88,9 +89,11 @@ const status = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as const,
 
 // ---------------- routing (no library) ----------------
 
-type Route = { name: 'home' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
+type Route = { name: 'home' } | { name: 'signin' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
 
-function parse(path: string): Route {
+function parse(full: string): Route {
+  const path = full.split('?')[0]!;
+  if (path === '/app/signin') return { name: 'signin' };
   const m = /^\/app\/accounts\/(FA-\d{6,})$/.exec(path);
   if (m) return { name: 'account', reference: m[1]! };
   if (path === '/app/apply') return { name: 'apply' };
@@ -133,11 +136,21 @@ export function App() {
     if (me === undefined) loadMe();
   }, [me, loadMe]);
 
-  const signOut = () => void logout().then(() => setMe(null));
+  const signOut = () => void logout().then(() => (setMe(null), go('/app/')));
+  const signIn = (next?: string) => go(next ? `/app/signin?next=${encodeURIComponent(next)}` : '/app/signin');
   const ready = !!me?.fullName;
   let body: ReactNode;
   if (me === undefined) body = <p className="muted">Loading…</p>;
-  else if (me === null) body = <SignIn onDone={loadMe} />;
+  else if (me === null && route.name === 'signin')
+    body = (
+      <SignIn
+        onDone={() => {
+          setMe(undefined); // loads /me, showing "Loading" rather than the landing page meanwhile
+          go(safeNext(new URLSearchParams(window.location.search).get('next')));
+        }}
+      />
+    );
+  else if (me === null) body = <Landing signIn={signIn} />;
   else if (!me.fullName) body = <NameStep onDone={(fullName) => setMe({ ...me, fullName })} />;
   else if (route.name === 'apply') body = <Apply go={go} />;
   else if (route.name === 'account') body = <Account reference={route.reference} go={go} />;
@@ -151,12 +164,22 @@ export function App() {
   return (
     <main className={ready ? 'with-tabs' : undefined}>
       <header>
-        <strong onClick={() => me && go('/app/')}>{brand.name}</strong>
+        <strong onClick={() => go('/app/')}>{brand.name}</strong>
+        {me === null && route.name !== 'signin' && (
+          <button className="link" onClick={() => signIn()}>
+            Sign in
+          </button>
+        )}
       </header>
       {body}
       {!ready && (
         <footer className="muted">
-          Help: {brand.supportPhone} · {brand.supportEmail}
+          <div>
+            Help: {brand.supportPhone} · {brand.supportEmail}
+          </div>
+          <div>
+            {brand.legalName}, {brand.registeredAddress}
+          </div>
         </footer>
       )}
       {ready && <TabBar active={TAB_OF[route.name]} go={go} />}
@@ -164,12 +187,17 @@ export function App() {
   );
 }
 
+/** Where to go after signing in: only a path inside this app, never another site. */
+function safeNext(next: string | null): string {
+  return next && /^\/app\/[A-Za-z0-9/_?=&.-]*$/.test(next) && !next.startsWith('/app/signin') ? next : '/app/';
+}
+
 // ---------------- tab bar ----------------
 
-type Tab = 'loan' | 'trips' | 'earnings' | 'profile';
-const TAB_OF: Record<Route['name'], Tab> = { home: 'loan', apply: 'loan', account: 'loan', trips: 'trips', send: 'trips', delivery: 'trips', earnings: 'earnings', profile: 'profile' };
+type Tab = 'home' | 'trips' | 'earnings' | 'profile';
+const TAB_OF: Record<Route['name'], Tab> = { home: 'home', signin: 'home', apply: 'home', account: 'home', trips: 'trips', send: 'trips', delivery: 'trips', earnings: 'earnings', profile: 'profile' };
 const TABS: { tab: Tab; label: string; path: string; icon: ReactNode }[] = [
-  { tab: 'loan', label: 'Loan', path: '/app/', icon: <path d="M4 7h16v11H4zM4 11h16M8 15h3" /> },
+  { tab: 'home', label: 'Home', path: '/app/', icon: <path d="M4 11l8-6 8 6v8H4zM10 19v-5h4v5" /> },
   { tab: 'trips', label: 'Trips', path: '/app/trips', icon: <path d="M6 18a2.5 2.5 0 1 0 0-.01M18 18a2.5 2.5 0 1 0 0-.01M6 18l4-7h5l3 7M13 11l-2-4h-2" /> },
   { tab: 'earnings', label: 'Earnings', path: '/app/earnings', icon: <path d="M4 18h16M7 15v-4M12 15V7M17 15v-6" /> },
   { tab: 'profile', label: 'Profile', path: '/app/profile', icon: <path d="M12 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c1-3.5 3.8-5 7-5s6 1.5 7 5" /> },
@@ -288,7 +316,7 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
       <h1>Hello, {me.fullName?.split(' ')[0]}</h1>
       <ErrorBox error={error} />
       {accounts === null && !error && <p className="muted">Loading your accounts…</p>}
-      {accounts?.length === 0 && <p>You have no accounts yet.</p>}
+      {!!accounts?.length && <div className="label">Your accounts</div>}
       {accounts?.map((a) => {
         const s = status(a.status);
         return (
@@ -326,10 +354,49 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
           </button>
         );
       })}
-      <button className="secondary" onClick={() => go('/app/apply')}>
-        Apply for something new
-      </button>
+      <Offers go={go} />
     </section>
+  );
+}
+
+/** What the customer can start now: live finance products, deliveries, riding. */
+function Offers({ go }: { go: (p: string) => void }) {
+  const open = useOpenNow();
+  const { rider } = useRider();
+  if (!open) return null;
+  const ride = open.deliveries && rider === null;
+  if (open.products.length === 0 && !open.deliveries) return <p className="small muted">Nothing new is open right now. Check back soon.</p>;
+  return (
+    <div className="offers">
+      <div className="label">What we offer</div>
+      {open.products.map((p) => (
+        <button key={p.productCode} className="offer row-offer" onClick={() => go(`/app/apply?product=${p.productCode}`)}>
+          <span>
+            <span className="offer-name">{p.name}</span>
+            <span className="offer-text">{p.summary}</span>
+          </span>
+          <span className="offer-action">Apply</span>
+        </button>
+      ))}
+      {open.deliveries && (
+        <button className="offer row-offer" onClick={() => go('/app/send')}>
+          <span>
+            <span className="offer-name">Send a parcel</span>
+            <span className="offer-text">Price first. A rider collects and delivers.</span>
+          </span>
+          <span className="offer-action">Send</span>
+        </button>
+      )}
+      {ride && (
+        <button className="offer row-offer" onClick={() => go('/app/earnings')}>
+          <span>
+            <span className="offer-name">Earn as a rider</span>
+            <span className="offer-text">Deliver parcels and get paid to your bank.</span>
+          </span>
+          <span className="offer-action">Apply</span>
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -363,8 +430,12 @@ function Apply({ go }: { go: (p: string) => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const a = useAction();
   useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('product');
     api<{ products: Product[] }>('/me/products')
-      .then((r) => setProducts(r.products))
+      .then((r) => {
+        setProducts(r.products);
+        setChosen(r.products.find((p) => p.productCode === wanted) ?? null);
+      })
       .catch((e) => setLoadError(message(e)));
   }, []);
 
