@@ -79,7 +79,8 @@ export function nameMatches(verifiedName: string, bankName: string): boolean {
 }
 
 /** Lagos is UTC+1 all year. */
-export const lagosDay = (d: Date) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
+export { lagosDay } from './time.js';
+import { lagosDay } from './time.js';
 const isoWeekday = (day: string) => ((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
 
 async function inTx<T>(pool: PoolLike, fn: (tx: Queryable) => Promise<T>): Promise<T> {

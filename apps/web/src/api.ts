@@ -115,7 +115,11 @@ const MESSAGES: Record<string, string> = {
   too_many_pending: 'Please wait for your documents to be checked before adding more.',
 };
 
+/** An error raised in the app itself whose message is written for the customer (for example, location blocked). */
+export class NoticeError extends Error {}
+
 export function message(err: unknown): string {
+  if (err instanceof NoticeError) return err.message;
   if (err instanceof ApiError) {
     if (err.body?.error === 'application_open') return `You already have an open application (${err.body.reference}).`;
     return MESSAGES[err.body?.error ?? ''] ?? err.body?.message ?? 'Something went wrong. Please try again.';
