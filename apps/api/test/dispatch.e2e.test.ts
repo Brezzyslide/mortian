@@ -76,6 +76,8 @@ describe('dispatch over HTTP', () => {
   let deliveryCode: string;
 
   it('is closed until switched live and priced', async () => {
+    expect((await http.get('/v1/me/dispatch').set(bearer('sender')).expect(200)).body).toEqual({ live: false });
+    await http.get('/v1/me/dispatch').set(bearer('ops')).expect(403);
     const closed = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(503);
     expect(closed.body.error).toBe('not_live');
     await http.post('/v1/admin/lending/products/dispatch/live').set(bearer('root')).send({ live: true }).expect(200);
@@ -95,6 +97,9 @@ describe('dispatch over HTTP', () => {
       .expect(201);
     ref = b.body.reference;
     expect(b.body).toMatchObject({ status: 'awaiting_payment', fareKobo: q.body.fareKobo, payUrl: expect.stringContaining(ref) });
+    expect((await http.get('/v1/me/dispatch').set(bearer('sender')).expect(200)).body).toEqual({ live: true });
+    // The link is kept, so a customer who left the page can still pay.
+    expect((await http.get(`/v1/me/dispatch/jobs/${ref}`).set(bearer('sender')).expect(200)).body.payUrl).toBe(b.body.payUrl);
     pickupCode = b.body.pickupCode;
     deliveryCode = b.body.deliveryCode;
     await http.get(`/v1/me/dispatch/jobs/${ref}`).set(bearer('other')).expect(404);
@@ -110,7 +115,9 @@ describe('dispatch over HTTP', () => {
     let forged = http.post('/v1/webhooks/checkout/sandbox');
     for (const [k, v] of Object.entries(hook.headers)) forged = forged.set(k, v);
     await forged.send(hook.body.toString().replace('evt-http-1', 'evt-http-2')).expect(401);
-    expect((await http.get(`/v1/me/dispatch/jobs/${ref}`).set(bearer('sender')).expect(200)).body.status).toBe('searching');
+    const paid = (await http.get(`/v1/me/dispatch/jobs/${ref}`).set(bearer('sender')).expect(200)).body;
+    expect(paid.status).toBe('searching');
+    expect(paid.payUrl).toBeNull(); // paid: the link is no longer offered
   });
 
   it('a rider is activated only after their licence is accepted, then takes, picks up and delivers the job', async () => {

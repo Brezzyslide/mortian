@@ -1,0 +1,328 @@
+import { useEffect, useState } from 'react';
+import { api, message } from './api';
+import { MapPicker, type Place } from './MapPicker';
+import { CopyButton, ErrorBox, naira, useAction } from './ui';
+
+export interface Delivery {
+  reference: string;
+  status: 'awaiting_payment' | 'searching' | 'accepted' | 'picked_up' | 'delivered' | 'cancelled';
+  paymentMethod: 'cash' | 'in_app';
+  fareKobo: string;
+  pickupAddress: string;
+  dropoffAddress: string;
+  distanceMeters: number;
+  recipient: { name: string; phone: string };
+  rider: { reference: string; name: string | null; phone: string | null } | null;
+  pickupCode: string | null;
+  deliveryCode: string | null;
+  createdAt: string;
+  deliveredAt: string | null;
+  cancelReason: string | null;
+  payUrl: string | null;
+}
+
+export const DELIVERY_STATUS: Record<Delivery['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral'; explain: string }> = {
+  awaiting_payment: { label: 'Waiting for payment', tone: 'warn', explain: 'Pay to send it to riders.' },
+  searching: { label: 'Finding a rider', tone: 'warn', explain: 'Riders nearby can see your delivery. This usually takes a few minutes.' },
+  accepted: { label: 'Rider on the way', tone: 'good', explain: 'Your rider is coming to collect the parcel. Give them the pickup code only when they arrive.' },
+  picked_up: { label: 'On its way', tone: 'good', explain: 'The parcel has been collected. The recipient gives the rider the delivery code when it arrives.' },
+  delivered: { label: 'Delivered', tone: 'good', explain: '' },
+  cancelled: { label: 'Cancelled', tone: 'neutral', explain: '' },
+};
+
+const km = (m: number) => `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;
+const sandboxLink = (url: string) => url.startsWith('sandbox://');
+
+/** Home screen block: send a parcel and the latest deliveries. Hidden until deliveries are live. */
+export function DeliveriesBlock({ go }: { go: (p: string) => void }) {
+  const [live, setLive] = useState<boolean | null>(null);
+  const [jobs, setJobs] = useState<Delivery[]>([]);
+  useEffect(() => {
+    api<{ live: boolean }>('/me/dispatch')
+      .then(async (r) => {
+        setLive(r.live);
+        if (r.live) setJobs((await api<{ jobs: Delivery[] }>('/me/dispatch/jobs')).jobs);
+      })
+      .catch(() => setLive(false));
+  }, []);
+  if (!live) return null;
+  return (
+    <div className="panel">
+      <h2>Deliveries</h2>
+      <button onClick={() => go('/app/send')}>Send a parcel</button>
+      {jobs.slice(0, 5).map((j) => {
+        const s = DELIVERY_STATUS[j.status];
+        return (
+          <button key={j.reference} className="card" onClick={() => go(`/app/deliveries/${j.reference}`)}>
+            <div className="row">
+              <strong>To {j.recipient.name}</strong>
+              <span className={`badge ${s.tone}`}>{s.label}</span>
+            </div>
+            <div className="small muted">
+              {j.reference} · {naira(j.fareKobo)}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+type Quote = { quoteId: string; fareKobo: string; distanceMeters: number; expiresAt: string; isPlaceholderPricing: boolean };
+
+/** Pickup → drop-off → price → recipient and payment → booked. */
+export function SendParcel({ go }: { go: (p: string) => void }) {
+  const [step, setStep] = useState<'pickup' | 'dropoff' | 'details'>('pickup');
+  const [pickup, setPickup] = useState<Place | null>(null);
+  const [dropoff, setDropoff] = useState<Place | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const [packageNote, setPackageNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'in_app'>('cash');
+  const [notice, setNotice] = useState<string | null>(null);
+  const a = useAction();
+
+  const ready = (p: Place | null) => !!p && p.address.trim().length >= 3;
+
+  const getQuote = () =>
+    a.run(async () => {
+      setQuote(await api<Quote>('/me/dispatch/quotes', { body: { pickup, dropoff } }));
+      setStep('details');
+    });
+
+  const book = () =>
+    a.run(async () => {
+      setNotice(null);
+      if (quote && new Date(quote.expiresAt).getTime() < Date.now()) {
+        // Prices hold for 10 minutes: get a fresh one rather than fail.
+        setQuote(await api<Quote>('/me/dispatch/quotes', { body: { pickup, dropoff } }));
+        setNotice('The price was more than 10 minutes old, so here is an up-to-date one. Check it and book again.');
+        return;
+      }
+      const job = await api<Delivery>('/me/dispatch/jobs', {
+        body: { quoteId: quote!.quoteId, paymentMethod, recipientName: recipientName.trim(), recipientPhone, packageNote: packageNote.trim() || null },
+      });
+      go(`/app/deliveries/${job.reference}`);
+    });
+
+  return (
+    <section>
+      <button className="link" onClick={() => (step === 'pickup' ? go('/app/') : setStep(step === 'details' ? 'dropoff' : 'pickup'))}>
+        ← Back
+      </button>
+      <h1>Send a parcel</h1>
+      <ol className="steps small muted">
+        <li className={step === 'pickup' ? 'current' : ''}>Pickup</li>
+        <li className={step === 'dropoff' ? 'current' : ''}>Drop-off</li>
+        <li className={step === 'details' ? 'current' : ''}>Price and recipient</li>
+      </ol>
+
+      {step === 'pickup' && (
+        <>
+          <MapPicker label="Pickup" value={pickup} onChange={setPickup} />
+          <button disabled={!ready(pickup)} onClick={() => setStep('dropoff')}>
+            Next: drop-off
+          </button>
+        </>
+      )}
+
+      {step === 'dropoff' && (
+        <>
+          <p className="small">
+            Pickup: <strong>{pickup?.address}</strong>
+          </p>
+          <MapPicker label="Drop-off" value={dropoff} onChange={setDropoff} />
+          <button disabled={!ready(dropoff) || a.busy} onClick={() => void getQuote()}>
+            {a.busy ? 'Working out the price…' : 'See the price'}
+          </button>
+        </>
+      )}
+
+      {step === 'details' && quote && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void book();
+          }}
+        >
+          {notice && (
+            <div className="notice" role="status">
+              {notice}
+            </div>
+          )}
+          <div className="panel">
+            <div className="row">
+              <span>Price</span>
+              <strong className="big">{naira(quote.fareKobo)}</strong>
+            </div>
+            <div className="small muted">
+              About {km(quote.distanceMeters)} by road, from {pickup?.address} to {dropoff?.address}.
+            </div>
+            {quote.isPlaceholderPricing && <div className="small muted">Test prices.</div>}
+          </div>
+          <label>
+            Recipient's name
+            <input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} autoComplete="off" required minLength={2} />
+          </label>
+          <label>
+            Recipient's phone
+            <input value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} inputMode="tel" placeholder="0803 123 4567" required />
+          </label>
+          <p className="small muted">We text them a code to give the rider when the parcel arrives.</p>
+          <label>
+            What is it? (optional)
+            <input value={packageNote} onChange={(e) => setPackageNote(e.target.value)} maxLength={300} placeholder="e.g. Documents in an envelope" />
+          </label>
+          <fieldset>
+            <legend>How will you pay?</legend>
+            <label className="radio">
+              <input type="radio" name="pay" checked={paymentMethod === 'cash'} onChange={() => setPaymentMethod('cash')} /> Cash to the rider at pickup
+            </label>
+            <label className="radio">
+              <input type="radio" name="pay" checked={paymentMethod === 'in_app'} onChange={() => setPaymentMethod('in_app')} /> Pay now (card or transfer)
+            </label>
+          </fieldset>
+          <button disabled={a.busy || recipientName.trim().length < 2 || recipientPhone.trim().length < 7}>Book for {naira(quote.fareKobo)}</button>
+        </form>
+      )}
+      <ErrorBox error={a.error} />
+    </section>
+  );
+}
+
+/** One delivery: status, codes, rider, pay or cancel. Refreshes every 15 seconds while it is moving. */
+export function DeliveryView({ reference, go }: { reference: string; go: (p: string) => void }) {
+  const [d, setD] = useState<Delivery | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const a = useAction();
+
+  const load = () =>
+    api<Delivery>(`/me/dispatch/jobs/${reference}`)
+      .then((r) => (setD(r), setError(null)))
+      .catch((e) => setError(message(e)));
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reference]);
+  useEffect(() => {
+    if (!d || ['delivered', 'cancelled'].includes(d.status)) return;
+    const t = setInterval(() => void load(), 15_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d?.status, reference]);
+
+  const s = d ? DELIVERY_STATUS[d.status] : null;
+  const canCancel = d && ['awaiting_payment', 'searching', 'accepted'].includes(d.status);
+
+  return (
+    <section>
+      <button className="link" onClick={() => go('/app/')}>
+        ← Home
+      </button>
+      <ErrorBox error={error} />
+      {d && s && (
+        <>
+          <h1>Delivery to {d.recipient.name}</h1>
+          <div className="row">
+            <span className={`badge ${s.tone}`}>{s.label}</span>
+            <span className="small muted">{d.reference}</span>
+          </div>
+          {s.explain && <p>{s.explain}</p>}
+          {d.status === 'cancelled' && d.cancelReason && <p className="muted">Reason: {d.cancelReason}</p>}
+
+          {d.status === 'awaiting_payment' && d.payUrl && (
+            <div className="panel">
+              {sandboxLink(d.payUrl) ? (
+                <p className="small">Test mode: payments are simulated by staff in the console.</p>
+              ) : (
+                <a className="button" href={d.payUrl}>
+                  Pay {naira(d.fareKobo)}
+                </a>
+              )}
+            </div>
+          )}
+
+          {d.pickupCode && (
+            <div className="panel">
+              <div className="small muted">Pickup code: give it to the rider when they collect the parcel</div>
+              <div className="row">
+                <strong className="code">{d.pickupCode}</strong>
+                <CopyButton text={d.pickupCode} />
+              </div>
+            </div>
+          )}
+          {d.deliveryCode && d.status !== 'awaiting_payment' && (
+            <div className="panel">
+              <div className="small muted">Delivery code: we texted it to {d.recipient.phone}. The recipient gives it to the rider on arrival.</div>
+              <strong className="code">{d.deliveryCode}</strong>
+            </div>
+          )}
+
+          {d.rider && (
+            <div className="panel">
+              <div className="small muted">Rider</div>
+              <div className="row">
+                <strong>{d.rider.name ?? d.rider.reference}</strong>
+                {d.rider.phone && (
+                  <a className="button secondary" href={`tel:${d.rider.phone}`}>
+                    Call
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="panel small">
+            <div>
+              <span className="muted">From </span>
+              {d.pickupAddress}
+            </div>
+            <div>
+              <span className="muted">To </span>
+              {d.dropoffAddress}
+            </div>
+            <div>
+              <span className="muted">Price </span>
+              {naira(d.fareKobo)} · {d.paymentMethod === 'cash' ? 'cash to the rider at pickup' : 'paid in the app'} · about {km(d.distanceMeters)}
+            </div>
+          </div>
+
+          {canCancel &&
+            (cancelling ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void a.run(async () => {
+                    await api(`/me/dispatch/jobs/${reference}/cancel`, { body: { reason: reason.trim() } });
+                    setCancelling(false);
+                    await load();
+                  });
+                }}
+              >
+                <label>
+                  Why are you cancelling?
+                  <input value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} />
+                </label>
+                {d.paymentMethod === 'in_app' && d.status !== 'awaiting_payment' && <p className="small">Your payment will be refunded.</p>}
+                <button className="danger" disabled={a.busy || reason.trim().length < 3}>
+                  Cancel this delivery
+                </button>
+                <button type="button" className="link" onClick={() => setCancelling(false)}>
+                  Keep it
+                </button>
+              </form>
+            ) : (
+              <button className="link" onClick={() => setCancelling(true)}>
+                Cancel delivery
+              </button>
+            ))}
+          <ErrorBox error={a.error} />
+        </>
+      )}
+    </section>
+  );
+}

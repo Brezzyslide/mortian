@@ -202,6 +202,25 @@ describe('edge', () => {
     });
   });
 
+  it('only the customer app allows Google Maps and sends its origin as referrer (the key is referrer-restricted)', () => {
+    const policies = Object.values(staging.edge.findResources('AWS::CloudFront::ResponseHeadersPolicy')).map(
+      (r) => (r as { Properties: { ResponseHeadersPolicyConfig: { SecurityHeadersConfig: { ContentSecurityPolicy: { ContentSecurityPolicy: string }; ReferrerPolicy: { ReferrerPolicy: string } } } } }).Properties.ResponseHeadersPolicyConfig.SecurityHeadersConfig,
+    );
+    const app = policies.find((p) => p.ContentSecurityPolicy.ContentSecurityPolicy.includes('googleapis.com'))!;
+    const strict = policies.find((p) => !p.ContentSecurityPolicy.ContentSecurityPolicy.includes('googleapis.com'))!;
+    expect(app.ReferrerPolicy.ReferrerPolicy).toBe('strict-origin-when-cross-origin');
+    expect(app.ContentSecurityPolicy.ContentSecurityPolicy).toContain("frame-ancestors 'none'");
+    expect(strict.ReferrerPolicy.ReferrerPolicy).toBe('no-referrer');
+    expect(strict.ContentSecurityPolicy.ContentSecurityPolicy).toContain("script-src 'self';");
+    expect(strict.ContentSecurityPolicy.ContentSecurityPolicy).not.toContain('unsafe');
+    const behaviours = (Object.values(staging.edge.findResources('AWS::CloudFront::Distribution'))[0] as {
+      Properties: { DistributionConfig: { CacheBehaviors: { PathPattern: string; ResponseHeadersPolicyId: unknown }[] } };
+    }).Properties.DistributionConfig.CacheBehaviors;
+    const id = (p: string) => JSON.stringify(behaviours.find((b) => b.PathPattern === p)!.ResponseHeadersPolicyId);
+    expect(id('/app*')).not.toBe(id('/console*'));
+    expect(id('/sign*')).toBe(id('/console*'));
+  });
+
   it('production uses its own domain with TLS 1.2+', () => {
     prod.edge.hasResourceProperties('AWS::CloudFront::Distribution', {
       DistributionConfig: Match.objectLike({

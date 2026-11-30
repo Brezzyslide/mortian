@@ -377,7 +377,7 @@ export class DispatchService {
       const customerPhone = (await this.pool.query<{ phone: string }>('SELECT phone FROM person WHERE id = $1', [customerId])).rows[0]?.phone ?? '';
       const fare = (await this.pool.query<{ fare_kobo: string }>('SELECT fare_kobo FROM dispatch_job WHERE id = $1', [job.id])).rows[0]!.fare_kobo;
       const charge = await this.checkout.createCharge({ reference: job.reference, amount: kobo(BigInt(fare)), customerPhone, description: `Delivery ${job.reference}` });
-      await this.pool.query('UPDATE dispatch_job SET payment_reference = $2 WHERE id = $1', [job.id, charge.reference]);
+      await this.pool.query('UPDATE dispatch_job SET payment_reference = $2, pay_url = $3 WHERE id = $1', [job.id, charge.reference, charge.payUrl]);
       payUrl = charge.payUrl;
     }
     return { ...(await this.customerView(customerId, job.reference)), payUrl };
@@ -561,9 +561,9 @@ export class DispatchService {
     const { rows } = await this.pool.query<{
       id: string; reference: string; status: string; payment_method: string; fare_kobo: string; recipient_name: string; recipient_phone: string;
       pickup_address: string; dropoff_address: string; distance_m: number; created_at: Date; delivered_at: Date | null; cancel_reason: string | null;
-      rider_name: string | null; rider_phone: string | null; rider_ref: string | null;
+      rider_name: string | null; rider_phone: string | null; rider_ref: string | null; pay_url: string | null;
     }>(
-      `SELECT j.id, j.reference, j.status, j.payment_method, j.fare_kobo, j.recipient_name, j.recipient_phone,
+      `SELECT j.id, j.reference, j.status, j.payment_method, j.fare_kobo, j.recipient_name, j.recipient_phone, j.pay_url,
               q.pickup_address, q.dropoff_address, q.distance_m, j.created_at, j.delivered_at, j.cancel_reason,
               p.full_name AS rider_name, p.phone AS rider_phone, r.reference AS rider_ref
          FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id
@@ -590,7 +590,15 @@ export class DispatchService {
       createdAt: j.created_at,
       deliveredAt: j.delivered_at,
       cancelReason: j.cancel_reason,
+      // Only while it can still be paid.
+      payUrl: j.status === 'awaiting_payment' ? j.pay_url : null,
     };
+  }
+
+  /** Whether customers can book deliveries now (the product's live flag). */
+  async isLive(): Promise<boolean> {
+    const { rows } = await this.pool.query<{ live: boolean }>(`SELECT live FROM product_setting WHERE product_code = 'dispatch'`);
+    return rows[0]?.live ?? false;
   }
 
   async customerJobs(customerId: string) {

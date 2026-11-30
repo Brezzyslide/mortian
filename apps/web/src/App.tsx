@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { brand, formatNaira, kobo } from '@project/domain';
+import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { shrinkImage } from './shrink';
+import { CopyButton, date, ErrorBox, naira, useAction } from './ui';
+import { DeliveriesBlock, DeliveryView, SendParcel } from './Deliveries';
 
 // ---------------- types ----------------
 
@@ -68,8 +70,6 @@ interface Doc {
   reviewNote: string | null;
 }
 
-const naira = (amount: string) => formatNaira(kobo(BigInt(amount)));
-const date = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** What each status means for the customer, in plain words. */
 export const STATUS: Record<string, { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral'; explain: string }> = {
@@ -92,12 +92,15 @@ const status = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as const,
 
 // ---------------- routing (no library: three screens) ----------------
 
-type Route = { name: 'home' } | { name: 'apply' } | { name: 'account'; reference: string };
+type Route = { name: 'home' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
 
 function parse(path: string): Route {
   const m = /^\/app\/accounts\/(FA-\d{6,})$/.exec(path);
   if (m) return { name: 'account', reference: m[1]! };
   if (path === '/app/apply') return { name: 'apply' };
+  if (path === '/app/send') return { name: 'send' };
+  const d = /^\/app\/deliveries\/(DJ-\d{6,})$/.exec(path);
+  if (d) return { name: 'delivery', reference: d[1]! };
   return { name: 'home' };
 }
 
@@ -137,6 +140,8 @@ export function App() {
   else if (!me.fullName) body = <NameStep onDone={(fullName) => setMe({ ...me, fullName })} />;
   else if (route.name === 'apply') body = <Apply go={go} />;
   else if (route.name === 'account') body = <Account reference={route.reference} go={go} />;
+  else if (route.name === 'send') body = <SendParcel go={go} />;
+  else if (route.name === 'delivery') body = <DeliveryView reference={route.reference} go={go} />;
   else body = <Home me={me} go={go} />;
 
   return (
@@ -156,27 +161,6 @@ export function App() {
     </main>
   );
 }
-
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-      return true;
-    } catch (e) {
-      setError(message(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
-
-const ErrorBox = ({ error }: { error: string | null }) => (error ? <div className="error" role="alert">{error}</div> : null);
 
 // ---------------- sign in ----------------
 
@@ -301,6 +285,7 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
         );
       })}
       <button onClick={() => go('/app/apply')}>Apply for something new</button>
+      <DeliveriesBlock go={go} />
       <Documents />
     </section>
   );
@@ -622,22 +607,5 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
       )}
       <ErrorBox error={a.error} />
     </section>
-  );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className="secondary"
-      onClick={() =>
-        void navigator.clipboard
-          ?.writeText(text)
-          .then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))
-          .catch(() => undefined)
-      }
-    >
-      {copied ? 'Copied' : 'Copy'}
-    </button>
   );
 }

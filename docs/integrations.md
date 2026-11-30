@@ -41,3 +41,6 @@ Every message the platform sends, by template id. Register these with the SMS pr
 Staff setup links are shown in the console for the admin to pass on; they are not sent by SMS.
 
 **Collection fees.** The company absorbs the provider's fee on each repayment (business decision): customers pay the instalment amount only. With daily repayments that is one fee per customer per day, so check the rate for transfers into dedicated virtual accounts when the real collections adapter is written.
+
+**Maps (customer app, in the browser).** Google Maps JavaScript API, Places (New) autocomplete and Geocoding, called from the customer's browser, not through a port: a browser key (`VITE_GOOGLE_MAPS_KEY` at build time; locally in `.env`, in CI the repository variable `GOOGLE_MAPS_KEY`) restricted by HTTP referrer to our sites and to those three APIs, with daily quotas inside Google's free monthly allowance. Live wherever a key is set. The customer app sends its origin as referrer and allows Google in its CSP (`infra/lib/edge-stack.ts`, customer app only). Fares still use the sandbox `Routes` estimate (straight line × 1.3); a real routes adapter would be a separate change.
+

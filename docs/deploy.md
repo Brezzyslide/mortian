@@ -76,3 +76,8 @@ The API refuses to start in production while SMS or collections are still sandbo
 
 - Hosting for the customer PWA and signing app. The console is served at `/console/` (see console.md).
 - Database secret rotation. Not enabled yet, because the API reads credentials at start-up; it will be added with a reload-on-rotation path. The field-encryption key must **never** be rotated without re-encrypting TOTP secrets.
+
+## Maps key
+
+Set the repository variable `GOOGLE_MAPS_KEY` (Settings → Secrets and variables → Actions → Variables) to the browser key. It is built into the customer app, so it is public by design: restrict it in Google Cloud to the staging and production addresses (`https://<domain>/*`) and to Maps JavaScript, Places (New) and Geocoding, with daily quotas. Without it the customer app works without the map.
+

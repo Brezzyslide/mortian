@@ -54,6 +54,18 @@ pnpm local
 - **SMS codes and signing links:** customers sign in with a phone number and a code sent by SMS. Locally, nothing is sent. Open **console → Sandbox SMS** to see every message, including login codes, signing links and delivery codes. The inbox empties when the API restarts.
 - **Payments:** sandbox collections, checkout and payouts accept the test flows described in `docs/integrations.md`. No money moves.
 
+## Maps (sending a parcel)
+
+The customer app's *Send a parcel* screens use Google Maps when a key is set. Add your browser key (restricted in Google Cloud to `http://localhost:5173/*`) to `.env`:
+
+```sh
+echo 'VITE_GOOGLE_MAPS_KEY=your-key-here' >> .env
+```
+
+Then restart `pnpm local`. Without a key the screens still work: "Use my location" and a typed address, no map.
+
+On a phone over your Wi-Fi (`LOCAL_NETWORK=1`), the map only loads if that address (e.g. `http://192.168.1.20:5173/*`) is also allowed on the key, and phones block "Use my location" on plain `http://` pages. Test booking on a phone properly on staging (HTTPS).
+
 ## Testing arrears: the test clock
 
 Console → **Test clock** (super admin, local run only) moves "today" forward by 1, 7, 14 or 30 days. Each move runs the nightly job for every day skipped, so instalments fall due, penalty interest accrues and arrears notices appear in **Sandbox SMS**, exactly as they would over real days.
