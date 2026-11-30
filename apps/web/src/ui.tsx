@@ -3,6 +3,17 @@ import { formatNaira, kobo } from '@project/domain';
 import { message } from './api';
 
 export const naira = (amount: string) => formatNaira(kobo(BigInt(amount)));
+/** A large money figure: naira at full size, kobo smaller (text stays the exact amount). */
+export function Figure({ amount, className = 'figure' }: { amount: string; className?: string }) {
+  const full = naira(amount);
+  const dot = full.lastIndexOf('.');
+  return (
+    <strong className={className}>
+      {full.slice(0, dot)}
+      <span className="kobo">{full.slice(dot)}</span>
+    </strong>
+  );
+}
 export const date = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export function useAction() {

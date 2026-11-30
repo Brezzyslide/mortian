@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { shrinkImage } from './shrink';
-import { CopyButton, date, ErrorBox, naira, useAction } from './ui';
+import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveriesBlock, DeliveryView, SendParcel } from './Deliveries';
 
 // ---------------- types ----------------
@@ -266,27 +266,43 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
         return (
           <button key={a.reference} className="card" onClick={() => go(`/app/accounts/${a.reference}`)}>
             <div className="row">
-              <strong>{a.productName}</strong>
+              <span className="label">
+                {a.productName} · {a.reference}
+              </span>
               <span className={`badge ${s.tone}`}>{s.label}</span>
             </div>
-            <div className="muted small">{a.reference}</div>
+            {BigInt(a.outstanding) > 0n && (
+              <>
+                <div style={{ marginTop: 10 }}>
+                  <Figure amount={a.outstanding} />
+                </div>
+                <div className="small muted">left to pay on your plan</div>
+                <div className="progress" style={{ marginTop: 10 }}>
+                  <div style={{ width: `${Math.max(1, a.paidOffPercent)}%` }} />
+                </div>
+              </>
+            )}
             {a.missed.instalments > 0 && (
               <div className="warn small">
                 Missed {a.missed.instalments} payment{a.missed.instalments > 1 ? 's' : ''} ({a.missed.daysOverdue} days overdue). Pay {naira(a.missed.toClear)} to catch up.
               </div>
             )}
             {a.next && a.missed.instalments === 0 && (
-              <div className="small">
-                Next: {naira(a.next.amount)} on {date(a.next.dueDate)}
+              <div className="row small">
+                <span>
+                  Next <strong>{naira(a.next.amount)}</strong>
+                </span>
+                <span className="muted">{date(a.next.dueDate)}</span>
               </div>
             )}
-            {BigInt(a.outstanding) > 0n && <div className="small muted">Left to pay: {naira(a.outstanding)}</div>}
           </button>
         );
       })}
-      <button onClick={() => go('/app/apply')}>Apply for something new</button>
       <DeliveriesBlock go={go} />
       <Documents />
+      <button className="secondary" onClick={() => go('/app/apply')}>
+        Apply for something new
+      </button>
     </section>
   );
 }
@@ -488,6 +504,50 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
       </div>
       <p>{s.explain}</p>
       {st.isPlaceholderTerms && <div className="warn">Test terms. This is not a real agreement.</div>}
+      {st.arrears && (
+        <div className={`panel ${st.status === 'in_arrears' ? 'warn-panel' : 'bad-panel'}`} role="alert">
+          <div className="big">{naira(st.arrears.reactivationAmount)}</div>
+          <div className="small">
+            {st.status === 'in_arrears' ? 'to catch up' : 'to reactivate'}
+            {st.missed.instalments > 0 && ` · ${st.missed.instalments} missed, ${st.missed.daysOverdue} days overdue`}
+          </div>
+          {BigInt(st.arrears.penaltyOutstanding) > 0n && <div className="small">Includes {naira(st.arrears.penaltyOutstanding)} penalty interest.</div>}
+          <ol>
+            {st.arrears.steps.map((x) => (
+              <li key={x.code}>{x.text}</li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {!['applied', 'approved', 'declined', 'withdrawn'].includes(st.status) && (
+        <div className="panel hero">
+          <div className="hero">
+            <span className="muted">Left to pay</span>
+            <Figure amount={st.leftToPay} />
+          </div>
+          {BigInt(st.leftToPay) > 0n && (
+            <p className="small muted">Pay this at any time to own it outright now. Paying early does not reduce the interest.</p>
+          )}
+          {st.next && (
+            <div className="row">
+              <span>Next payment</span>
+              <strong>
+                {naira(st.next.amount)} · {date(st.next.dueDate)}
+              </strong>
+            </div>
+          )}
+          {BigInt(st.credit) > 0n && (
+            <div className="row">
+              <span>In credit</span>
+              <strong>{naira(st.credit)}</strong>
+            </div>
+          )}
+          <div className="progress" aria-label={`${st.paidOffPercent}% paid`}>
+            <div style={{ width: `${Math.min(100, st.paidOffPercent)}%` }} />
+          </div>
+          <div className="small muted">{st.paidOffPercent}% paid</div>
+        </div>
+      )}
 
       {st.deposit && (
         <div className="panel">
@@ -516,21 +576,6 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
         </div>
       )}
 
-      {st.arrears && (
-        <div className={`panel ${st.status === 'in_arrears' ? 'warn-panel' : 'bad-panel'}`} role="alert">
-          <div className="big">{naira(st.arrears.reactivationAmount)}</div>
-          <div className="small">
-            {st.status === 'in_arrears' ? 'to catch up' : 'to reactivate'}
-            {st.missed.instalments > 0 && ` · ${st.missed.instalments} missed, ${st.missed.daysOverdue} days overdue`}
-          </div>
-          {BigInt(st.arrears.penaltyOutstanding) > 0n && <div className="small">Includes {naira(st.arrears.penaltyOutstanding)} penalty interest.</div>}
-          <ol>
-            {st.arrears.steps.map((x) => (
-              <li key={x.code}>{x.text}</li>
-            ))}
-          </ol>
-        </div>
-      )}
 
       {st.repaymentAccount && !['declined', 'withdrawn', 'settled', 'title_transferred', 'written_off'].includes(st.status) && (
         <div className="panel">
@@ -546,35 +591,6 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
         </div>
       )}
 
-      {!['applied', 'approved', 'declined', 'withdrawn'].includes(st.status) && (
-        <div className="panel">
-          <div className="row">
-            <span>Left to pay</span>
-            <strong>{naira(st.leftToPay)}</strong>
-          </div>
-          {BigInt(st.leftToPay) > 0n && (
-            <p className="small muted">Pay this at any time to own it outright now. Paying early does not reduce the interest.</p>
-          )}
-          {st.next && (
-            <div className="row">
-              <span>Next payment</span>
-              <strong>
-                {naira(st.next.amount)} · {date(st.next.dueDate)}
-              </strong>
-            </div>
-          )}
-          {BigInt(st.credit) > 0n && (
-            <div className="row">
-              <span>In credit</span>
-              <strong>{naira(st.credit)}</strong>
-            </div>
-          )}
-          <div className="progress" aria-label={`${st.paidOffPercent}% paid`}>
-            <div style={{ width: `${Math.min(100, st.paidOffPercent)}%` }} />
-          </div>
-          <div className="small muted">{st.paidOffPercent}% paid</div>
-        </div>
-      )}
 
       {st.schedule.length > 0 && (
         <div className="panel">

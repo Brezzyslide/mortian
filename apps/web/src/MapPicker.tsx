@@ -25,7 +25,7 @@ export function MapPicker({ label, value, onChange }: { label: string; value: Pl
   const typed = useRef(false);
   const latest = useRef(value);
   latest.current = value;
-  const [mapError, setMapError] = useState<string | null>(MAPS_KEY ? null : 'Map not available');
+  const [mapError, setMapError] = useState<string | null>(MAPS_KEY ? null : 'No maps key');
   const [locating, setLocating] = useState(false);
   const [locError, setLocError] = useState<string | null>(null);
 

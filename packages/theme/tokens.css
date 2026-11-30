@@ -1,0 +1,36 @@
+@import './fonts.css';
+
+/*
+ * The one look, shared by the customer app, the signing page and the console.
+ * Minimal and quiet: ivory ground, ink text, ONE accent used sparingly, hairlines instead of
+ * boxes, a serif only for headings and money. Change the accent here and nowhere else.
+ */
+:root {
+  /* colour */
+  --ground: #f6f3ec;        /* page */
+  --surface: #fbf9f4;       /* inputs, the odd raised panel */
+  --ink: #16161a;           /* text, primary buttons */
+  --muted: #6b675f;         /* secondary text: 5.3:1 on --ground */
+  --faint: #8c877d;         /* placeholders only */
+  --hairline: #e3ded3;      /* dividers */
+  --line: #cfc8ba;          /* input underlines, outlined buttons */
+  --wash: #e9e4d9;          /* map, avatars */
+  --accent: #1f4d3f;        /* emerald. Brass: #8a6a2f */
+  --accent-wash: #e4ece7;
+  --good: #1f4d3f;
+  --warn: #8a5a00;
+  --warn-wash: #f6ecd8;
+  --bad: #9b2c22;           /* 6.2:1 on --ground */
+  --bad-wash: #f5e3df;
+
+  /* type */
+  --serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* shape and space */
+  --radius: 14px;
+  --radius-pill: 999px;
+  --tap: 48px;              /* minimum touch target */
+  --gap: 16px;
+}

@@ -1,26 +1,46 @@
-:root { font-family: system-ui, -apple-system, Roboto, sans-serif; font-size: 16px; color: #16191d; background: #f6f7f9; }
+/* Signing page: reads like a well-set document. Colours and type from @project/theme. */
+:root { font-family: var(--sans); font-size: 16px; line-height: 1.45; color: var(--ink); background: var(--ground); -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
-body { margin: 0; }
-main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; display: flex; flex-direction: column; gap: 14px; }
-header { padding: 4px 0 8px; border-bottom: 1px solid #e2e5ea; }
-h1 { font-size: 20px; margin: 8px 0; }
-section, form { display: flex; flex-direction: column; gap: 12px; }
-.muted { color: #5d6673; }
+body { margin: 0; background: var(--ground); }
+main { max-width: 620px; margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 20px; }
+header { padding: 0 0 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 1.15; letter-spacing: -0.01em; margin: 8px 0 0; }
+section, form { display: flex; flex-direction: column; gap: 16px; }
+p { margin: 0; }
+.muted { color: var(--muted); }
 .small { font-size: 12px; }
-.doc { white-space: pre-wrap; background: #fff; border: 1px solid #d6dbe1; border-radius: 8px; padding: 14px; max-height: 55vh; overflow-y: auto; font-size: 15px; line-height: 1.5; }
-button { font: inherit; padding: 14px 16px; border-radius: 10px; border: none; background: #1f4e79; color: #fff; font-weight: 600; min-height: 48px; }
-button:disabled { opacity: 0.45; }
-button.link { background: none; color: #1f4e79; font-weight: 500; padding: 8px 0; min-height: 0; text-align: left; }
-button.danger { background: #b42318; }
-label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #5d6673; }
-input, textarea { font: inherit; padding: 12px; border: 1px solid #c8ced6; border-radius: 8px; color: #16191d; background: #fff; }
-input[inputmode='numeric'] { font-size: 24px; letter-spacing: 6px; text-align: center; }
-.terms { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
-.check { flex-direction: row; align-items: flex-start; gap: 10px; color: #16191d; background: #fff; border: 1px solid #e2e5ea; border-radius: 8px; padding: 12px; }
-.check input { width: 22px; height: 22px; margin: 0; flex: none; }
-.pad { display: flex; flex-direction: column; gap: 4px; }
-.pad canvas { width: 100%; height: 150px; background: #fff; border: 1px dashed #9aa3ae; border-radius: 8px; touch-action: none; }
-.ok { background: #e3f4ea; color: #1f7a46; padding: 12px; border-radius: 8px; }
-.error { background: #fde7e5; color: #b42318; padding: 12px; border-radius: 8px; }
-.warn { background: #fdf1dc; color: #6b4500; padding: 12px; border-radius: 8px; font-weight: 600; }
-footer { margin-top: 24px; font-size: 13px; }
+
+/* The agreement itself: serif, generous leading, on a slightly lighter sheet. */
+.doc {
+  white-space: pre-wrap; font-family: var(--serif); font-size: 16px; line-height: 1.65; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 24px 22px;
+  max-height: 58vh; overflow-y: auto;
+}
+.doc:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+button {
+  font: 500 16px var(--sans); min-height: 54px; padding: 0 20px; border-radius: var(--radius); border: none;
+  background: var(--ink); color: var(--ground); cursor: pointer;
+}
+button:disabled { opacity: 0.35; cursor: default; }
+button.link { background: none; color: var(--muted); min-height: 44px; padding: 0; text-align: left; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+button.danger { background: var(--bad); color: var(--ground); }
+
+label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+input, textarea { font: 400 17px var(--sans); color: var(--ink); background: transparent; border: none; border-bottom: 1px solid var(--line); border-radius: 0; padding: 10px 0; min-height: 48px; outline: none; }
+input:focus, textarea:focus { border-bottom-color: var(--ink); }
+input[inputmode='numeric'] { font-family: var(--serif); font-size: 32px; letter-spacing: 0.3em; text-align: center; }
+
+/* Key terms to acknowledge: a quiet list with hairlines. */
+.terms { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
+.check { flex-direction: row; align-items: flex-start; gap: 14px; color: var(--ink); font-size: 15px; line-height: 1.45; padding: 16px 0; border-bottom: 1px solid var(--hairline); }
+.check input { width: 22px; height: 22px; min-height: 0; margin: 1px 0 0; flex: none; accent-color: var(--ink); border: none; }
+
+.pad { display: flex; flex-direction: column; gap: 6px; }
+.pad canvas { width: 100%; height: 160px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); touch-action: none; }
+
+.ok, .error, .warn { border-radius: var(--radius); padding: 16px; }
+.ok { background: var(--accent-wash); color: var(--accent); }
+.error { background: var(--bad-wash); color: var(--bad); }
+.warn { background: var(--warn-wash); color: var(--warn); }
+footer { margin-top: 24px; font-size: 12px; text-align: center; }
