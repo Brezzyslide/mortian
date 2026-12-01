@@ -165,9 +165,14 @@ button.row-offer { flex-direction: row; justify-content: space-between; align-it
 button.row-offer .offer-name { font-size: 19px; }
 button.row-offer .offer-text { font-size: 14px; margin-top: 4px; }
 .howto ol { list-style: none; counter-reset: step; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 20px; }
-.howto li { counter-increment: step; border: none; padding: 0; display: grid; grid-template-columns: 28px 1fr; column-gap: 14px; row-gap: 4px; }
-.howto li::before { content: counter(step); grid-row: span 2; font-family: var(--serif); font-size: 26px; line-height: 1; color: var(--accent); }
+.howto li { counter-increment: step; border: none; padding: 0; display: grid; grid-template-columns: 28px 1fr; column-gap: 14px; align-items: baseline; }
+.howto li::before { content: counter(step); font-family: var(--serif); font-size: 26px; line-height: 1; color: var(--accent); }
 .howto li span { font-size: 15px; line-height: 1.45; color: var(--muted); }
 .trust { background: var(--wash); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 footer div + div { margin-top: 4px; }
+
+.values { display: flex; flex-direction: column; gap: 18px; background: var(--wash); border-radius: var(--radius); padding: 22px; }
+.value { display: flex; flex-direction: column; gap: 4px; }
+.value strong { font-family: var(--serif); font-weight: 400; font-size: 20px; }
+.value span { font-size: 15px; line-height: 1.45; color: var(--muted); }
