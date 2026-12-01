@@ -22,11 +22,12 @@ export function useOpenNow(): { open: OpenNow | null; failed: boolean } {
   return { open, failed };
 }
 
-const STEPS = [
-  ['Apply on your phone', 'Your name and a photo of your ID. We review it and contact you.'],
-  ['See your terms, then sign', 'The price, deposit, daily payment and total cost in plain naira. You and your guarantor each sign on your own phones.'],
-  ['Pay the deposit, collect the bike', 'You get your own account number to pay into. Payments show in the app once they arrive.'],
-  ['Pay daily until it is yours', 'When the last payment lands, the bike is transferred to you.'],
+const STEPS = ['Apply on your phone', 'See every cost, then sign', 'Pay the deposit, collect the bike', 'Pay daily until it is yours'] as const;
+
+const VALUES = [
+  ['Empowerment', 'We finance the tools people work with, so they can own them.'],
+  ['Transparency', 'Price, deposit, daily payment and total in plain naira, before you sign.'],
+  ['Honesty', 'We never ask for money before you sign, and only into the account in your app.'],
 ] as const;
 
 /** The signed-out front page. Every button leads to SMS sign-in, then to what was chosen. */
@@ -38,14 +39,10 @@ export function Landing({ signIn }: { signIn: (next?: string) => void }) {
     <section className="landing">
       <div className="hero">
         <div className="label">{brand.serviceArea}</div>
-        <h1>{bike ? 'Ride it today. Own it with daily payments.' : 'Finance and deliveries, on your phone.'}</h1>
-        <p>
-          {bike
-            ? 'Get a motorcycle for work with a deposit, pay a small amount every day, and it becomes yours. Sign everything on your phone.'
-            : 'Apply, sign and pay from your phone. Everything is in plain naira before you agree to anything.'}
-        </p>
+        <h1>{bike ? 'Own the bike that earns your living.' : 'Work, earn and own, close to home.'}</h1>
+        <p>{bike ? 'Ride for work. Pay a little each day. It becomes yours.' : 'Clear terms, on your phone.'}</p>
         <button onClick={() => signIn()}>Get started with your phone number</button>
-        <div className="small muted center">No app to download. We send you a code by SMS.</div>
+        <div className="small muted center">No app to download.</div>
       </div>
 
       {open && (open.products.length > 0 || open.deliveries) && (
@@ -61,13 +58,13 @@ export function Landing({ signIn }: { signIn: (next?: string) => void }) {
           {open.deliveries && (
             <>
               <button className="offer" onClick={() => signIn('/app/send')}>
-                <span className="offer-name">Send a parcel</span>
-                <span className="offer-text">A rider picks it up and delivers it across town. See the price before you book; pay cash or in the app.</span>
-                <span className="offer-action">Get a price</span>
+                <span className="offer-name">Send across town</span>
+                <span className="offer-text">Every delivery connects people and pays a local rider.</span>
+                <span className="offer-action">Send a parcel</span>
               </button>
               <button className="offer" onClick={() => signIn('/app/earnings')}>
-                <span className="offer-name">Earn as a rider</span>
-                <span className="offer-text">Deliver parcels with your own bike or one you are paying for with us. Withdraw to your bank, or put part of every payout towards your bike.</span>
+                <span className="offer-name">Earn a living riding</span>
+                <span className="offer-text">Deliver near you, get paid to your bank.</span>
                 <span className="offer-action">Apply to ride</span>
               </button>
             </>
@@ -79,19 +76,23 @@ export function Landing({ signIn }: { signIn: (next?: string) => void }) {
         <div className="howto">
           <div className="label">How ride-to-own works</div>
           <ol>
-            {STEPS.map(([title, text]) => (
+            {STEPS.map((title) => (
               <li key={title}>
                 <strong>{title}</strong>
-                <span>{text}</span>
               </li>
             ))}
           </ol>
         </div>
       )}
 
-      <div className="trust">
-        <strong>Before you sign, pay nothing.</strong>
-        <span>We never ask for money before your agreement is signed in the app, and we only take payments into the account shown there. If anyone asks otherwise, call us.</span>
+      <div className="values">
+        <div className="label">What we stand for</div>
+        {VALUES.map(([title, text]) => (
+          <div key={title} className="value">
+            <strong>{title}</strong>
+            <span>{text}</span>
+          </div>
+        ))}
       </div>
 
       <div className="stack">

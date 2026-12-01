@@ -74,7 +74,7 @@ describe('customer app', () => {
     };
     render(<App />);
     // signed out: the landing page, with what is open
-    expect(await screen.findByRole('heading', { name: 'Ride it today. Own it with daily payments.' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Own the bike that earns your living.' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
     await user.click(await screen.findByRole('button', { name: /Motorcycle ride-to-own/ }));
     expect(window.location.pathname).toBe('/app/signin');
@@ -671,11 +671,12 @@ describe('landing and home', () => {
     const user = userEvent.setup();
     handler = (path) => (path === '/products' ? { status: 200, body: { products: [], deliveries: true } } : undefined);
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Finance and deliveries, on your phone.' })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /Send a parcel/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Earn as a rider/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Work, earn and own, close to home.' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Send across town/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Earn a living riding/ })).toBeInTheDocument();
     expect(screen.queryByText('How ride-to-own works')).toBeNull();
-    expect(screen.getByText('Before you sign, pay nothing.')).toBeInTheDocument();
+    for (const v of ['Empowerment', 'Transparency', 'Honesty']) expect(screen.getByText(v)).toBeInTheDocument();
+    expect(screen.getByText(/never ask for money before you sign/)).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/products')?.auth).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByLabelText('Phone number')).toBeInTheDocument();
