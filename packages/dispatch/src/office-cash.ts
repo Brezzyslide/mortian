@@ -1,0 +1,168 @@
+import { formatNaira, kobo } from '@project/domain';
+import { recordAudit, type PoolLike, type Queryable } from '@project/identity';
+import { accountBalance, postEntryInTx } from '@project/ledger';
+import { dsp } from './service.js';
+import { lagosDay } from './time.js';
+
+/** Office cash paid into the bank, until the bank statement is reconciled. Dispatch book. */
+export const OFFICE_DEPOSITS = 'dsp:bank:office_deposits';
+
+export class OfficeCashError extends Error {
+  constructor(
+    readonly code: 'invalid_input' | 'more_than_held' | 'slip_used' | 'not_found' | 'already_confirmed' | 'same_person',
+    message?: string,
+  ) {
+    super(message ?? code);
+  }
+}
+
+export interface OfficeDeposit {
+  reference: string;
+  amountKobo: string;
+  depositSlip: string;
+  bankName: string;
+  bankedOn: string;
+  recordedBy: string;
+  recordedByName: string | null;
+  createdAt: string;
+  confirmedBy: string | null;
+  confirmedByName: string | null;
+  confirmedAt: string | null;
+}
+
+interface Row {
+  reference: string;
+  amount_kobo: string;
+  deposit_slip: string;
+  bank_name: string;
+  banked_on: string;
+  recorded_by: string;
+  recorded_by_name: string | null;
+  created_at: Date;
+  confirmed_by: string | null;
+  confirmed_by_name: string | null;
+  confirmed_at: Date | null;
+}
+
+const SELECT = `SELECT d.reference, d.amount_kobo::text, d.deposit_slip, d.bank_name, to_char(d.banked_on, 'YYYY-MM-DD') AS banked_on,
+                       d.recorded_by, r.full_name AS recorded_by_name, d.created_at, d.confirmed_by, c.full_name AS confirmed_by_name, d.confirmed_at
+                  FROM office_cash_deposit d JOIN person r ON r.id = d.recorded_by LEFT JOIN person c ON c.id = d.confirmed_by`;
+
+const view = (r: Row): OfficeDeposit => ({
+  reference: r.reference,
+  amountKobo: r.amount_kobo,
+  depositSlip: r.deposit_slip,
+  bankName: r.bank_name,
+  bankedOn: r.banked_on,
+  recordedBy: r.recorded_by,
+  recordedByName: r.recorded_by_name,
+  createdAt: r.created_at.toISOString(),
+  confirmedBy: r.confirmed_by,
+  confirmedByName: r.confirmed_by_name,
+  confirmedAt: r.confirmed_at?.toISOString() ?? null,
+});
+
+/**
+ * Banking the cash riders hand in at the office. Finance records each deposit against its slip
+ * (never more than is held); a different manager confirms it against the bank statement.
+ */
+export class OfficeCashService {
+  constructor(
+    private readonly pool: PoolLike,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  /** Cash held now, the cash receipts taken in, and every deposit (unconfirmed first). */
+  async summary(limit = 50) {
+    const held = await accountBalance(this.pool, dsp.officeCash);
+    const receipts = (
+      await this.pool.query<{ reference: string; receipt_number: string; amount_kobo: string; paid_at: Date; rider_ref: string; recorded_by_name: string | null }>(
+        `SELECT s.reference, s.receipt_number, s.amount_kobo::text, s.paid_at, r.reference AS rider_ref, p.full_name AS recorded_by_name
+           FROM rider_settlement s JOIN rider r ON r.person_id = s.person_id JOIN person p ON p.id = s.created_by
+          WHERE s.method = 'office_cash' ORDER BY s.paid_at DESC LIMIT $1`,
+        [limit],
+      )
+    ).rows.map((r) => ({ reference: r.reference, receiptNumber: r.receipt_number, amountKobo: r.amount_kobo, paidAt: r.paid_at.toISOString(), riderReference: r.rider_ref, recordedByName: r.recorded_by_name }));
+    const deposits = (await this.pool.query<Row>(`${SELECT} ORDER BY d.confirmed_at IS NOT NULL, d.created_at DESC LIMIT $1`, [limit])).rows.map(view);
+    const unconfirmed = (
+      await this.pool.query<{ n: number; total: string }>(`SELECT count(*)::int AS n, coalesce(sum(amount_kobo), 0)::text AS total FROM office_cash_deposit WHERE confirmed_at IS NULL`)
+    ).rows[0]!;
+    return { heldKobo: held.toString(), unconfirmed: { count: unconfirmed.n, totalKobo: unconfirmed.total }, receipts, deposits };
+  }
+
+  /** Finance records cash paid into the bank. Never more than the office holds. */
+  async recordDeposit(staffId: string, input: { amountKobo: bigint; depositSlip: string; bankName: string; bankedOn: string }): Promise<OfficeDeposit> {
+    const slip = input.depositSlip.trim();
+    const bank = input.bankName.trim().replace(/\s+/g, ' ');
+    if (input.amountKobo <= 0n) throw new OfficeCashError('invalid_input', 'Enter an amount above zero');
+    if (!/^[A-Za-z0-9/_-]{3,40}$/.test(slip)) throw new OfficeCashError('invalid_input', 'Deposit slip: 3 to 40 letters, digits, / _ or -');
+    if (bank.length < 2 || bank.length > 80) throw new OfficeCashError('invalid_input', 'Enter the bank name');
+    const today = lagosDay(this.clock());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.bankedOn) || input.bankedOn > today) throw new OfficeCashError('invalid_input', 'The banking date cannot be in the future');
+    if (input.bankedOn < lagosDay(new Date(this.clock().getTime() - 31 * 86_400_000))) {
+      throw new OfficeCashError('invalid_input', 'The banking date is more than 31 days ago; ask a manager to investigate instead');
+    }
+    return inTx(this.pool, async (tx) => {
+      // One deposit at a time, so two cannot together take more than is held.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('office-cash-deposit'))`);
+      const held = await accountBalance(tx, dsp.officeCash);
+      if (input.amountKobo > held) throw new OfficeCashError('more_than_held', `The office holds ${formatNaira(kobo(held > 0n ? held : 0n))}`);
+      if ((await tx.query('SELECT 1 FROM office_cash_deposit WHERE deposit_slip = $1', [slip])).rowCount) {
+        throw new OfficeCashError('slip_used', `Deposit slip ${slip} is already recorded`);
+      }
+      const { entryId } = await postEntryInTx(tx, {
+        idempotencyKey: `office-cash-deposit:${slip}`,
+        source: 'admin',
+        actorId: staffId,
+        occurredAt: this.clock(),
+        description: `Office cash banked at ${bank} on ${input.bankedOn}, slip ${slip}`,
+        lines: [
+          { account: OFFICE_DEPOSITS, side: 'debit', amount: kobo(input.amountKobo) },
+          { account: dsp.officeCash, side: 'credit', amount: kobo(input.amountKobo) },
+        ],
+      });
+      const { rows } = await tx.query<{ reference: string }>(
+        `INSERT INTO office_cash_deposit (amount_kobo, deposit_slip, bank_name, banked_on, recorded_by, entry_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING reference`,
+        [input.amountKobo.toString(), slip, bank, input.bankedOn, staffId, entryId, this.clock()],
+      );
+      await recordAudit(tx, {
+        actorId: staffId,
+        actorKind: 'person',
+        action: 'dispatch.office_cash_banked',
+        subjectType: 'office_cash_deposit',
+        subjectId: rows[0]!.reference,
+        details: { amountKobo: input.amountKobo.toString(), depositSlip: slip, bankName: bank, bankedOn: input.bankedOn, entryId },
+      });
+      return view((await tx.query<Row>(`${SELECT} WHERE d.reference = $1`, [rows[0]!.reference])).rows[0]!);
+    });
+  }
+
+  /** A manager who did not record the deposit confirms it appears on the bank statement. */
+  async confirmDeposit(staffId: string, reference: string): Promise<OfficeDeposit> {
+    return inTx(this.pool, async (tx) => {
+      const d = (await tx.query<{ recorded_by: string; confirmed_at: Date | null }>('SELECT recorded_by, confirmed_at FROM office_cash_deposit WHERE reference = $1 FOR UPDATE', [reference])).rows[0];
+      if (!d) throw new OfficeCashError('not_found');
+      if (d.confirmed_at) throw new OfficeCashError('already_confirmed');
+      if (d.recorded_by === staffId) throw new OfficeCashError('same_person', 'Someone other than the person who recorded the deposit must confirm it');
+      await tx.query('UPDATE office_cash_deposit SET confirmed_by = $2, confirmed_at = $3 WHERE reference = $1', [reference, staffId, this.clock()]);
+      await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: 'dispatch.office_cash_confirmed', subjectType: 'office_cash_deposit', subjectId: reference });
+      return view((await tx.query<Row>(`${SELECT} WHERE d.reference = $1`, [reference])).rows[0]!);
+    });
+  }
+}
+
+async function inTx<T>(pool: PoolLike, fn: (tx: Queryable) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = await fn(client);
+    await client.query('COMMIT');
+    return r;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}

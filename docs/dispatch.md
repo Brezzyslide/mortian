@@ -40,6 +40,7 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Refund confirmed by the provider | Dr `dsp:refund_payable:<job>` / Cr `dsp:clearing:<provider>` |
 | Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
 | Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
+| Finance banks office cash | Dr `dsp:bank:office_deposits` / Cr `dsp:cash:office`, against the deposit slip |
 
 A rider's account balance is what they are owed (credit) or owe (debit). A rider owing more than the cash debt limit sees no cash jobs and cannot accept one until it is recovered; in-app jobs remain open to them, and their earnings reduce the debt.
 
@@ -94,8 +95,22 @@ Billable Google calls per booking: two map loads, one reverse geocode per pin, a
 
 ## Not yet built
 
-- Banking the office cash (`dsp:cash:office`) and reconciling it to bank deposits.
+- Recording a cash shortage or overage when the office count differs from `dsp:cash:office` (needs a manager approval flow).
 - **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
 
 `GET /v1/rider/earnings` also returns `today` and `thisWeek` (`{ earnedKobo, trips }`): fare less commission on jobs delivered that Lagos day, and since Monday (Lagos). Cash and in-app jobs both count; these are figures for the rider, not ledger balances.
+
+## Banking office cash
+
+Console → **Office cash** (finance, manager).
+
+- Shows the cash held (`dsp:cash:office`), cash receipts taken in, and every bank deposit, unconfirmed first.
+- **Finance** records each deposit: amount, deposit slip number (used once), bank and date banked (not in the future, at most 31 days ago). Never more than the office holds; deposits are taken one at a time so two together cannot exceed it.
+- **A manager who did not record it** confirms the deposit appears on the bank statement. A deposit is fixed once recorded; confirmation is the only change, once.
+
+| Method | Path | Roles |
+| --- | --- | --- |
+| GET | `/v1/admin/dispatch/office-cash` | finance, manager |
+| POST | `/v1/admin/dispatch/office-cash/deposits` | finance |
+| POST | `/v1/admin/dispatch/office-cash/deposits/:reference/confirm` | manager |

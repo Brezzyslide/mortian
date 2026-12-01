@@ -216,6 +216,25 @@ describe('a rider paying back commission owed from cash jobs, over HTTP', () => 
     expect(d.body.settlements.map((s: { method: string }) => s.method)).toEqual(['office_cash', 'link']);
     await http.post(`/v1/admin/dispatch/riders/${personId}/office-cash`).set(bearer('fin')).send({ amountKobo: '1', receiptNumber: 'RCPT-78' }).expect(409);
   });
+
+  it('finance banks the office cash; a manager confirms it against the bank statement', async () => {
+    const before = (await http.get('/v1/admin/dispatch/office-cash').set(bearer('mgr')).expect(200)).body;
+    expect(before.heldKobo).toBe('400000');
+    expect(before.receipts.map((r: { receiptNumber: string }) => r.receiptNumber)).toContain('RCPT-77');
+    await http.get('/v1/admin/dispatch/office-cash').set(bearer('ops')).expect(403);
+    const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
+    const body = { amountKobo: '400000', depositSlip: 'SLIP-77', bankName: 'Sandbox Bank', bankedOn: today };
+    await http.post('/v1/admin/dispatch/office-cash/deposits').set(bearer('mgr')).send(body).expect(403);
+    const over = await http.post('/v1/admin/dispatch/office-cash/deposits').set(bearer('fin')).send({ ...body, amountKobo: '400001' }).expect(409);
+    expect(over.body.error).toBe('more_than_held');
+    const d = await http.post('/v1/admin/dispatch/office-cash/deposits').set(bearer('fin')).send(body).expect(201);
+    expect(d.body).toMatchObject({ reference: expect.stringMatching(/^OD-\d{6}$/), amountKobo: '400000', confirmedAt: null });
+    await http.post(`/v1/admin/dispatch/office-cash/deposits/${d.body.reference}/confirm`).set(bearer('fin')).expect(403);
+    const ok = await http.post(`/v1/admin/dispatch/office-cash/deposits/${d.body.reference}/confirm`).set(bearer('mgr')).expect(200);
+    expect(ok.body.confirmedAt).not.toBeNull();
+    const after = (await http.get('/v1/admin/dispatch/office-cash').set(bearer('fin')).expect(200)).body;
+    expect(after).toMatchObject({ heldKobo: '0', unconfirmed: { count: 0, totalKobo: '0' } });
+  });
 });
 
 describe('refunds over HTTP', () => {

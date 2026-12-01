@@ -103,7 +103,7 @@ describe('staff sign-in and navigation', () => {
 
     const nav = await screen.findByRole('navigation');
     const links = within(nav).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
+    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
     expect(links).not.toContain('Payment exceptions'); // finance only
     expect(sessionStorage.getItem('console.refresh')).toBe('r');
   });
@@ -153,7 +153,7 @@ describe('staff sign-in and navigation', () => {
     render(<App />);
     expect(await screen.findByText('₦3,600,000.00', { selector: '.v' })).toBeInTheDocument();
     const links = within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Delivery pricing', 'Assets']);
+    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Assets']);
     await waitFor(() => expect(calls.some((c) => c.includes('/admin/lending/approvals'))).toBe(false));
   });
 });
@@ -737,5 +737,52 @@ describe('school fee accounts', () => {
     await user.click(screen.getByRole('button', { name: 'Record payment to the school' }));
     await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000009/school/paid']).toEqual({ transferReference: 'TRF-1' }));
     expect(screen.queryByRole('button', { name: 'Record school details' })).toBeNull();
+  });
+});
+
+describe('office cash', () => {
+  const DEP = {
+    reference: 'OD-000001', amountKobo: '400000', depositSlip: 'SLIP-77', bankName: 'Sandbox Bank', bankedOn: '2026-12-01',
+    recordedBy: 'fin-1', recordedByName: 'Funmi Finance', createdAt: '2026-12-01T10:00:00Z', confirmedBy: null, confirmedByName: null, confirmedAt: null,
+  };
+  function renderOffice(sub: string, roles: string[]) {
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub, kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/dispatch/office-cash/deposits') return { status: 201, body: DEP };
+      if (url.endsWith('/confirm')) return { status: 200, body: { ...DEP, confirmedAt: '2026-12-02T09:00:00Z' } };
+      if (url === '/v1/admin/dispatch/office-cash')
+        return {
+          status: 200,
+          body: {
+            heldKobo: '400000', unconfirmed: { count: 1, totalKobo: '400000' },
+            receipts: [{ reference: 'RS-000003', receiptNumber: 'RCPT-77', amountKobo: '400000', paidAt: '2026-12-01T09:00:00Z', riderReference: 'RD-000004', recordedByName: 'Funmi Finance' }],
+            deposits: [DEP],
+          },
+        };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/office-cash');
+    render(<App />);
+  }
+
+  it('finance records a deposit in naira, sent as kobo; it cannot confirm its own', async () => {
+    const user = userEvent.setup();
+    renderOffice('fin-1', ['finance']);
+    expect(await screen.findByText('RCPT-77')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for a manager')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Amount (₦)'), '4,000');
+    await user.type(screen.getByLabelText('Deposit slip number'), 'SLIP-78');
+    await user.type(screen.getByLabelText('Bank'), 'Sandbox Bank');
+    await user.click(screen.getByRole('button', { name: 'Record deposit' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/office-cash/deposits']).toMatchObject({ amountKobo: '400000', depositSlip: 'SLIP-78', bankName: 'Sandbox Bank' }));
+  });
+
+  it('a manager who did not record the deposit confirms it', async () => {
+    const user = userEvent.setup();
+    renderOffice('mgr-1', ['manager']);
+    await user.click(await screen.findByRole('button', { name: 'Confirm it is on the statement' }));
+    await waitFor(() => expect(calls).toContain('POST /v1/admin/dispatch/office-cash/deposits/OD-000001/confirm'));
+    expect(screen.queryByRole('button', { name: 'Record deposit' })).toBeNull();
   });
 });
