@@ -677,6 +677,7 @@ describe('landing and home', () => {
     expect(screen.queryByText('How ride-to-own works')).toBeNull();
     for (const v of ['Empowerment', 'Transparency', 'Honesty']) expect(screen.getByText(v)).toBeInTheDocument();
     expect(screen.getByText('No payment before you sign.')).toBeInTheDocument();
+    expect(screen.getByText('Earn. Own. Grow.')).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/products')?.auth).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByLabelText('Phone number')).toBeInTheDocument();

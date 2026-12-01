@@ -13,6 +13,8 @@ export interface BrandConfig {
   readonly shortName: string;
   /** The registered office address, as filed with CAC. Shown with the legal name on public pages. */
   readonly registeredAddress: string;
+  /** The brand line in three words, shown on the landing page. */
+  readonly tagline: string;
   /** Where the service runs, in the customer's words. Shown on the landing page. */
   readonly serviceArea: string;
   readonly supportPhone: string;
@@ -25,6 +27,7 @@ export const brand: BrandConfig = {
   legalName: 'PROJECT_LEGAL_NAME',
   shortName: 'PROJECT_NAME',
   registeredAddress: 'PROJECT_REGISTERED_ADDRESS',
+  tagline: 'Earn. Own. Grow.',
   serviceArea: 'Mararaba · Nasarawa · Abuja',
   supportPhone: '+234 000 000 0000',
   supportEmail: 'support@example.com',

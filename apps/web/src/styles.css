@@ -190,3 +190,4 @@ button.card-pic .picture { margin-bottom: 8px; }
 .value > span { display: flex; flex-direction: column; gap: 2px; }
 .value strong { font-family: var(--serif); font-weight: 400; font-size: 19px; }
 .value > span > span { font-size: 14px; color: var(--muted); }
+.tagline { font-family: var(--serif); font-size: 22px; letter-spacing: 0.01em; color: var(--accent); }
