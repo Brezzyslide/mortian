@@ -185,8 +185,8 @@ export class MeAccountsController {
   /** Full statement: what is owed, what was missed and by how much, every instalment. */
   @Get('accounts/:reference')
   async account(@Param('reference') reference: string, @Auth() auth: AccessClaims) {
-    const { rows } = await this.pool.query<{ id: string }>(
-      'SELECT id FROM finance_account WHERE reference = $1 AND person_id = $2',
+    const { rows } = await this.pool.query<{ id: string; product_code: string }>(
+      'SELECT id, product_code FROM finance_account WHERE reference = $1 AND person_id = $2',
       [reference, auth.sub],
     );
     // Same 404 whether the account does not exist or belongs to someone else.
@@ -202,8 +202,16 @@ export class MeAccountsController {
       [rows[0].id],
     );
     const a = asset.rows[0];
+    // School fees: which school, pupil and term, and when we paid it. Not the school's bank details.
+    const school = await this.pool.query<{ school_name: string; student_name: string; term_label: string; paid_at: Date | null }>(
+      'SELECT school_name, student_name, term_label, paid_at FROM school_fee_payee WHERE finance_account_id = $1',
+      [rows[0].id],
+    );
+    const sc = school.rows[0];
     return {
       ...statement,
+      productCode: rows[0].product_code,
+      school: sc ? { schoolName: sc.school_name, studentName: sc.student_name, termLabel: sc.term_label, paidOn: sc.paid_at ? sc.paid_at.toISOString().slice(0, 10) : null } : null,
       repaymentAccount: va.rows[0] ? { accountNumber: va.rows[0].account_number, bankName: va.rows[0].bank_name } : null,
       asset: a ? { kind: a.kind, description: [a.make, a.model, a.year].filter(Boolean).join(' '), idKind: a.id_kind, identifier: a.identifier, plateNumber: a.plate_number } : null,
     };

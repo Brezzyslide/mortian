@@ -1,3 +1,4 @@
+import type { FinanceProductCode } from './collections.js';
 /**
  * Terms a borrower is approved on. Rates are integer basis points (1 bp = 0.01%),
  * money is integer kobo as a decimal string (JSON-safe), durations are whole days or periods.
@@ -198,4 +199,29 @@ export const MOTORCYCLE_PLACEHOLDER_TIERS: Readonly<Record<'A' | 'B' | 'C', Tier
       guarantorMaxLiabilityBps: bound(10_000, 7_500, 10_000),
     },
   },
+};
+
+type Tiers = Readonly<Record<'A' | 'B' | 'C', TierConfig>>;
+
+/** The motorcycle tiers with another price range and term length; every other rule unchanged. */
+function placeholderFrom(base: Tiers, price: [number, number], tenor: Record<'A' | 'B' | 'C', [number, number, number]>): Tiers {
+  const make = (k: 'A' | 'B' | 'C'): TierConfig => ({
+    ...base[k],
+    assetPriceKobo: { min: naira(price[0]), max: naira(price[1]) },
+    bounds: { ...base[k].bounds, tenorPeriods: bound(...tenor[k]) },
+  });
+  return { A: make('A'), B: make('B'), C: make('C') };
+}
+
+/**
+ * PLACEHOLDER tiers for every finance product, so each can run end to end before real pricing
+ * exists. Same rules as the motorcycle tiers; only the price range and term (days) differ by
+ * product. Marked is_placeholder like the motorcycle tiers. Not pricing recommendations.
+ */
+export const PLACEHOLDER_TIERS: Readonly<Record<FinanceProductCode, Tiers>> = {
+  motorcycle_ride_to_own: MOTORCYCLE_PLACEHOLDER_TIERS,
+  phone_financing: placeholderFrom(MOTORCYCLE_PLACEHOLDER_TIERS, [60_000, 1_500_000], { A: [180, 90, 270], B: [180, 90, 270], C: [120, 60, 180] }),
+  business_equipment_finance: placeholderFrom(MOTORCYCLE_PLACEHOLDER_TIERS, [100_000, 5_000_000], { A: [365, 180, 545], B: [365, 180, 545], C: [270, 180, 365] }),
+  purchase_and_deliver: placeholderFrom(MOTORCYCLE_PLACEHOLDER_TIERS, [50_000, 2_000_000], { A: [180, 90, 365], B: [180, 90, 365], C: [120, 90, 270] }),
+  school_fee_financing: placeholderFrom(MOTORCYCLE_PLACEHOLDER_TIERS, [30_000, 3_000_000], { A: [120, 60, 180], B: [120, 60, 180], C: [90, 60, 120] }),
 };

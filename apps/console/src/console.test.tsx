@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api, setTokens } from './api';
 import { App } from './App';
@@ -668,5 +668,74 @@ describe('delivery refunds', () => {
     await user.type(await screen.findByLabelText('Note for RF-000002'), 'Not on Paystack dashboard');
     await user.click(screen.getByRole('button', { name: 'Provider has no record' }));
     expect(bodies['POST /v1/admin/dispatch/refunds/RF-000002/resolve']).toEqual({ providerRefundId: null, note: 'Not on Paystack dashboard' });
+  });
+});
+
+describe('school fee accounts', () => {
+  const SCHOOL = {
+    schoolName: 'Bright Future Academy',
+    studentName: 'Tolu Adeyemi',
+    termLabel: '2026/27 second term',
+    bankName: 'Sandbox Bank',
+    accountNumber: '0123456789',
+    accountName: 'Bright Future Academy Ltd',
+    recordedBy: 'uw',
+    recordedAt: '2026-11-20T10:00:00Z',
+    paid: null,
+  };
+
+  function renderSchool(roles: string[], status: string, school: typeof SCHOOL | null) {
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url, init) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'me', kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/lending/accounts/FA-000009')
+        return {
+          status: 200,
+          body: {
+            reference: 'FA-000009', status, productCode: 'school_fee_financing', credit: '0',
+            customer: { fullName: 'Ada Parent', phone: '+234 806 *** 0001' },
+            outstanding: { total: '0', principal: '0', interest: '0', penalty: '0', fees: '0' },
+            next: null, missed: { instalments: 0, amount: '0', daysOverdue: 0 }, arrears: null, schedule: [],
+          },
+        };
+      if (url === '/v1/admin/lending/accounts/FA-000009/school' && init?.method === 'POST') return { status: 200, body: { school: SCHOOL } };
+      if (url === '/v1/admin/lending/accounts/FA-000009/school/paid') return { status: 200, body: { school: { ...SCHOOL, paid: { at: '2026-12-02T09:00:00Z', by: 'me', transferReference: 'TRF-1' } } } };
+      if (url === '/v1/admin/lending/accounts/FA-000009/school') return { status: 200, body: { school } };
+      if (url.includes('/guarantors')) return { status: 200, body: { guarantors: [] } };
+      if (url.includes('/contracts/accounts/')) return { status: 200, body: { contracts: [] } };
+      if (url.includes('/notices')) return { status: 200, body: { notices: [] } };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/accounts/FA-000009');
+    render(<App />);
+  }
+
+  it('an underwriter records the school; there is no asset panel', async () => {
+    const user = userEvent.setup();
+    renderSchool(['underwriter'], 'approved', null);
+    expect(await screen.findByText(/Not recorded yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Record school details' }));
+    await user.type(screen.getByLabelText('School'), SCHOOL.schoolName);
+    await user.type(screen.getByLabelText('Pupil'), SCHOOL.studentName);
+    await user.type(screen.getByLabelText(/^Term/), SCHOOL.termLabel);
+    await user.type(screen.getByLabelText("School's bank"), SCHOOL.bankName);
+    await user.type(screen.getByLabelText('Account number'), SCHOOL.accountNumber);
+    await user.type(screen.getByLabelText('Account name'), SCHOOL.accountName);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000009/school']).toMatchObject({ schoolName: SCHOOL.schoolName, accountNumber: '0123456789' }));
+    expect(screen.queryByRole('heading', { name: /Asset/ })).toBeNull();
+  });
+
+  it('finance records the transfer only after the loan has started', async () => {
+    const user = userEvent.setup();
+    renderSchool(['finance'], 'deposit_paid', SCHOOL);
+    expect(await screen.findByText('After handover')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record payment to the school' })).toBeNull();
+    cleanup();
+    renderSchool(['finance'], 'active', SCHOOL);
+    await user.type(await screen.findByLabelText('Bank transfer reference'), 'TRF-1');
+    await user.click(screen.getByRole('button', { name: 'Record payment to the school' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000009/school/paid']).toEqual({ transferReference: 'TRF-1' }));
+    expect(screen.queryByRole('button', { name: 'Record school details' })).toBeNull();
   });
 });

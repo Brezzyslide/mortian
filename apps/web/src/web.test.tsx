@@ -777,3 +777,25 @@ describe('home account cards', () => {
     expect(screen.queryByRole('button', { name: /Motorcycle ride-to-own.*Apply/ })).toBeNull();
   });
 });
+
+describe('school fee account', () => {
+  it('says we pay the school (no handover, no asset), then when it was paid', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    const school = { schoolName: 'Bright Future Academy', studentName: 'Tolu Adeyemi', termLabel: '2026/27 second term', paidOn: null as string | null };
+    let st = { ...STATEMENT, status: 'contracted', productCode: 'school_fee_financing', asset: null, school, deposit: { required: '3500000', paid: '0', remaining: '3500000' } };
+    handler = (path) => (path === '/me' ? { status: 200, body: ME } : path === '/me/accounts/FA-000007' ? { status: 200, body: st } : undefined);
+    window.history.pushState({}, '', '/app/accounts/FA-000007');
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Bright Future Academy')).toBeInTheDocument();
+    expect(screen.getByText('Tolu Adeyemi · 2026/27 second term')).toBeInTheDocument();
+    expect(screen.getByText('We pay the school directly. No cash is paid to you.')).toBeInTheDocument();
+    expect(screen.getByText(/We pay the school once it arrives/)).toBeInTheDocument();
+    expect(screen.queryByText(/handover/i)).toBeNull();
+    unmount();
+
+    st = { ...st, status: 'active', deposit: null as never, school: { ...school, paidOn: '2026-12-02' } };
+    render(<App />);
+    expect(await screen.findByText(/We paid the school on/)).toBeInTheDocument();
+    expect(screen.getByText('We have paid the school. Keep paying on time.')).toBeInTheDocument();
+  });
+});

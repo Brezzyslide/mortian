@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { allocate, DEFAULT_WATERFALL, type Bucket, type Due } from './allocation.js';
 import { addPeriods, daysBetween, depositOf, financedPrincipalOf, generateSchedule, lagosDate } from './schedule.js';
-import { MOTORCYCLE_PLACEHOLDER_TIERS, resolveTerms, validateTierConfig, type TermSet } from './terms.js';
+import { MOTORCYCLE_PLACEHOLDER_TIERS, PLACEHOLDER_TIERS, resolveTerms, validateTierConfig, type TermSet } from './terms.js';
 
 const tierA = MOTORCYCLE_PLACEHOLDER_TIERS.A;
 
@@ -24,6 +24,8 @@ const baseTerms: TermSet = {
 describe('tier presets and term resolution', () => {
   it('placeholder tiers are internally valid', () => {
     for (const t of Object.values(MOTORCYCLE_PLACEHOLDER_TIERS)) expect(validateTierConfig(t)).toEqual([]);
+    for (const [product, tiers] of Object.entries(PLACEHOLDER_TIERS))
+      for (const [tier, t] of Object.entries(tiers)) expect([product, tier, validateTierConfig(t)]).toEqual([product, tier, []]);
   });
 
   it('rejects a tier whose default is outside its own bounds', () => {

@@ -48,7 +48,7 @@ export function Templates() {
       {data?.templates.length === 0 && (
         <p className="muted">
           No template for this product.{' '}
-          {product === 'motorcycle_ride_to_own' && can('super_admin') && (
+          {can('super_admin') && (
             <button className="link" onClick={() => void action.run(() => api('/admin/contracts/seed-placeholder-template', { body: {} })).then(reload)}>
               Load the placeholder template
             </button>

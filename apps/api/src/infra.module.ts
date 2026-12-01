@@ -21,7 +21,7 @@ import {
 } from '@project/adapters';
 import { ContractsService } from '@project/contracts';
 import { DispatchService, PayoutService } from '@project/dispatch';
-import { ArrearsService, AssetService, CollectionsService, CustomerDocumentService, LendingService } from '@project/finance';
+import { ArrearsService, AssetService, CollectionsService, CustomerDocumentService, LendingService, SchoolFeeService } from '@project/finance';
 import { IdentityService, StaffAdminService } from '@project/identity';
 import { APP_CONFIG, type AppConfig } from './config.js';
 import { createPool } from './db.js';
@@ -126,8 +126,9 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: ArrearsService, useValue: new ArrearsService(pool, lending, messaging, now) },
         { provide: TEST_CLOCK, useValue: clock },
         { provide: AssetService, useValue: new AssetService(pool) },
+        { provide: SchoolFeeService, useValue: new SchoolFeeService(pool, now) },
       ],
-      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, LendingService, ArrearsService, AssetService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
+      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, LendingService, ArrearsService, AssetService, SchoolFeeService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
     };
   }
 

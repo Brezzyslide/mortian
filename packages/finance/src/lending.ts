@@ -5,6 +5,7 @@ import { allocate, DEFAULT_WATERFALL, type Bucket, type Due } from './allocation
 import { reactivationAmountOf, reactivationSteps, type ArrearsStep } from './arrears.js';
 import { accountAssetTx, moveAccountAssetTx, productNeedsAsset } from './assets.js';
 import { suspenseAccount, type FinanceProductCode } from './collections.js';
+import { payeeOf, schoolPayable } from './school-fees.js';
 import { addPeriods, daysBetween, depositOf, financedPrincipalOf, generateSchedule, lagosDate } from './schedule.js';
 import { resolveTerms, validateTierConfig, type NumericTerm, type TermSet, type TierConfig } from './terms.js';
 
@@ -36,6 +37,7 @@ export class LendingError extends Error {
       | 'invalid_status'
       | 'invalid_tier_config'
       | 'tier_not_found'
+      | 'no_school_details'
       | 'needs_second_approver'
       | 'same_person'
       | 'deposit_not_paid'
@@ -135,7 +137,8 @@ export interface LendingOptions {
 }
 
 export class LendingService {
-  private readonly requireSignedContract: boolean;
+  /** Handover needs a fully signed contract (true outside tests that cover lending alone). */
+  readonly requireSignedContract: boolean;
   private readonly requireAsset: boolean;
 
   constructor(
@@ -356,9 +359,15 @@ export class LendingService {
         throw new LendingError('deposit_not_paid', `Deposit ${deposit} kobo required, ${credit} kobo in credit`);
       }
 
+      // School fees: no asset is sold; the whole fee (deposit included) is owed to the school until
+      // finance records the transfer. Everything else: the asset is sold to the customer.
+      const school = fa.product_code === 'school_fee_financing';
+      if (school && !(await payeeOf(tx, fa.id))) {
+        throw new LendingError('no_school_details', 'Record the school and its bank account before handover');
+      }
       const lines: LedgerLine[] = [
         { account: acct.principal(fa.reference), side: 'debit', amount: kobo(financed) },
-        { account: acct.assetSales, side: 'credit', amount: kobo(BigInt(terms.assetPriceKobo)) },
+        { account: school ? schoolPayable(fa.reference) : acct.assetSales, side: 'credit', amount: kobo(BigInt(terms.assetPriceKobo)) },
       ];
       if (deposit > 0n) lines.push({ account: acct.suspense(fa.reference), side: 'debit', amount: kobo(deposit) });
       const { entryId } = await postEntryInTx(tx, {
@@ -366,7 +375,7 @@ export class LendingService {
         source: 'admin',
         actorId,
         occurredAt: this.clock(),
-        description: `Activation of ${fa.reference}: asset price ${terms.assetPriceKobo}, deposit ${deposit}`,
+        description: `Activation of ${fa.reference}: ${school ? 'school fee' : 'asset price'} ${terms.assetPriceKobo}, deposit ${deposit}`,
         lines,
       });
 

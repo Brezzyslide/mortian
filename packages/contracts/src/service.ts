@@ -2,9 +2,9 @@ import { renderAgreementPdf } from './pdf.js';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { DocumentStore, Messaging } from '@project/adapters';
 import { brand, formatNaira, kobo } from '@project/domain';
-import { depositOf, financedPrincipalOf, generateSchedule, lagosDate, type TermSet } from '@project/finance';
+import { depositOf, financedPrincipalOf, generateSchedule, lagosDate, payeeOf, type SchoolPayee, type TermSet } from '@project/finance';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
-import { keyTerms, PLACEHOLDER_MOTORCYCLE_TEMPLATE, render, unknownPlaceholders, type Placeholder } from './template.js';
+import { keyTerms, PLACEHOLDER_TEMPLATES, render, unknownPlaceholders, type Placeholder } from './template.js';
 
 export class ContractError extends Error {
   constructor(
@@ -15,6 +15,7 @@ export class ContractError extends Error {
       | 'same_person'
       | 'no_template'
       | 'guarantors_missing'
+      | 'school_details_missing'
       | 'invalid_phone'
       | 'guarantor_is_borrower'
       | 'link_invalid'
@@ -131,17 +132,20 @@ export class ContractsService {
     });
   }
 
-  /** Loads the clearly-marked placeholder motorcycle template if the product has none. */
-  async seedPlaceholderTemplate(by: string): Promise<string | null> {
-    const exists = await this.pool.query(`SELECT 1 FROM contract_template WHERE product_code = 'motorcycle_ride_to_own'`);
-    if (exists.rows.length) return null;
-    const { rows } = await this.pool.query<{ id: string }>(
-      `INSERT INTO contract_template (product_code, version, title, body, is_placeholder, status, approved_by, approved_at, legal_review_note)
-       VALUES ('motorcycle_ride_to_own', 1, $1, $2, true, 'approved', $3, $4, 'PLACEHOLDER: not reviewed by counsel')
-       RETURNING id`,
-      [PLACEHOLDER_MOTORCYCLE_TEMPLATE.title, PLACEHOLDER_MOTORCYCLE_TEMPLATE.body, by, this.clock()],
-    );
-    return rows[0]!.id;
+  /** Loads the clearly-marked placeholder agreement for every finance product that has none. Returns the products seeded. */
+  async seedPlaceholderTemplate(by: string): Promise<string[]> {
+    const created: string[] = [];
+    for (const [product, t] of Object.entries(PLACEHOLDER_TEMPLATES)) {
+      const exists = await this.pool.query('SELECT 1 FROM contract_template WHERE product_code = $1', [product]);
+      if (exists.rows.length) continue;
+      await this.pool.query(
+        `INSERT INTO contract_template (product_code, version, title, body, is_placeholder, status, approved_by, approved_at, legal_review_note)
+         VALUES ($1, 1, $2, $3, true, 'approved', $4, $5, 'PLACEHOLDER: not reviewed by counsel')`,
+        [product, t.title, t.body, by, this.clock()],
+      );
+      created.push(product);
+    }
+    return created;
   }
 
   async templates(productCode: string) {
@@ -225,7 +229,17 @@ export class ContractsService {
       ).rows[0];
       if (!template) throw new ContractError('no_template', 'No approved contract template for this product');
 
-      const values = fieldValues(fa, terms, guarantors, lagosDate(this.clock()));
+      const school = fa.product_code === 'school_fee_financing' ? await payeeOf(tx, fa.id) : null;
+      if (fa.product_code === 'school_fee_financing' && !school) {
+        throw new ContractError('school_details_missing', 'Record the school and its bank account before issuing the agreement');
+      }
+      const asset = (
+        await tx.query<{ kind: string; make: string; model: string; id_kind: string; identifier: string }>(
+          'SELECT kind, make, model, id_kind, identifier FROM asset WHERE finance_account_id = $1',
+          [fa.id],
+        )
+      ).rows[0];
+      const values = fieldValues(fa, terms, guarantors, lagosDate(this.clock()), assetDescription(fa.product_code, asset), school);
       let text: string;
       try {
         text = render(template.body, values);
@@ -693,12 +707,26 @@ export class ContractsService {
 
 // ---------------- helpers ----------------
 
+/** What clause 1 names: the assigned asset if there is one, otherwise what will be handed over. */
+function assetDescription(product: string, a: { make: string; model: string; id_kind: string; identifier: string } | undefined): string {
+  if (a) return `one ${a.make} ${a.model}, ${a.id_kind === 'imei' ? 'IMEI' : a.id_kind === 'chassis' ? 'chassis number' : 'serial number'} ${a.identifier}`;
+  const later: Record<string, string> = {
+    motorcycle_ride_to_own: 'one motorcycle, details recorded at handover',
+    phone_financing: 'one mobile phone, make, model and IMEI recorded at handover',
+    business_equipment_finance: 'business equipment, make, model and serial number recorded at handover',
+    purchase_and_deliver: 'one item bought by the Company for the Hirer and delivered to them, details recorded at delivery',
+  };
+  return later[product] ?? 'the asset, details recorded at handover';
+}
+
 function fieldValues(
   fa: { reference: string; full_name: string | null; phone: string | null },
   terms: TermSet,
   guarantors: { full_name: string }[],
   issueDate: string,
-): Record<Placeholder, string> {
+  asset: string,
+  school: SchoolPayee | null,
+): Partial<Record<Placeholder, string>> {
   const schedule = generateSchedule(terms, issueDate);
   const total = schedule.reduce((a, i) => a + i.principal + i.interest, 0n);
   const first = schedule[0]!;
@@ -712,7 +740,7 @@ function fieldValues(
     'contract.issueDate': issueDate,
     'borrower.name': fa.full_name ?? 'the borrower',
     'borrower.phone': fa.phone ?? '',
-    'asset.description': 'one motorcycle, details recorded at handover',
+    'asset.description': asset,
     'asset.price': n(BigInt(terms.assetPriceKobo)),
     'deposit.amount': n(depositOf(terms)),
     'financed.amount': n(financedPrincipalOf(terms)),
@@ -730,7 +758,17 @@ function fieldValues(
       ? `This agreement is guaranteed by ${guarantors.map((g) => g.full_name).join(', ')}, each up to ${n(maxLiability)}.`
       : 'No guarantor is required.',
     'guarantor.maxLiability': n(maxLiability),
-    'schedule.summary': `The first instalment is due one ${terms.frequency === 'daily' ? 'day' : terms.frequency === 'weekly' ? 'week' : 'month'} after handover; the full schedule is given to the Hirer at handover.`,
+    'schedule.summary': school
+      ? `The first instalment is due one ${terms.frequency === 'daily' ? 'day' : terms.frequency === 'weekly' ? 'week' : 'month'} after the Company pays the school; the full schedule is given to the Borrower then.`
+      : `The first instalment is due one ${terms.frequency === 'daily' ? 'day' : terms.frequency === 'weekly' ? 'week' : 'month'} after handover; the full schedule is given to the Hirer at handover.`,
+    ...(school
+      ? {
+          'school.name': school.schoolName,
+          'school.studentName': school.studentName,
+          'school.term': school.termLabel,
+          'school.account': `${school.bankName} account ${school.accountNumber}, ${school.accountName}`,
+        }
+      : {}),
   };
 }
 

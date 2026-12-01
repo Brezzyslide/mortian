@@ -46,9 +46,9 @@ IP, user agent, hashed device id, document hash shown, each acknowledged term wi
 | GET | `/admin/contracts/:id/archive/agreement`, `/pdf`, `/certificate` | staff |
 | POST | `/sign/view`, `/sign/otp`, `/sign/verify`, `/sign/complete`, `/sign/decline` | public, token in body |
 
-## Placeholder template
+## Placeholder templates
 
-`PLACEHOLDER_MOTORCYCLE_TEMPLATE` exists only to run the flow end to end. **It has not been reviewed by a lawyer.** Every contract issued from it is marked `isPlaceholder`, and the text says so at the top. Replace it with counsel-approved wording (create a new version and have a second manager approve it) before any real agreement.
+`PLACEHOLDER_TEMPLATES` hold one agreement per finance product: hire purchase wording for the motorcycle, phone, business equipment and buy-and-deliver (clause 1 names the assigned asset, or what will be handed over), and a school fee loan (no asset or repossession; names the school, pupil, term and school account). They exist only to run the flow end to end. **It has not been reviewed by a lawyer.** Every contract issued from them is marked `isPlaceholder`, and the text says so at the top. Replace it with counsel-approved wording (create a new version and have a second manager approve it) before any real agreement.
 
 ## Signing page
 

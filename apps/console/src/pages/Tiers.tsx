@@ -47,7 +47,7 @@ export function Tiers() {
       {data?.tiers.length === 0 && (
         <p className="muted">
           No tiers for this product yet.
-          {product === 'motorcycle_ride_to_own' && can('super_admin') && (
+          {can('super_admin') && (
             <>
               {' '}
               <button className="link" onClick={() => void seed.run(() => api('/admin/lending/tiers/seed-placeholders', { body: {} })).then(reload)}>

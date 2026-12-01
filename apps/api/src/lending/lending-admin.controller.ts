@@ -18,7 +18,7 @@ import { kobo } from '@project/domain';
 import {
   LendingError,
   LendingService,
-  MOTORCYCLE_PLACEHOLDER_TIERS,
+  PLACEHOLDER_TIERS,
   NUMERIC_TERMS,
   type FinanceProductCode,
   type TierConfig,
@@ -36,6 +36,7 @@ const PRODUCTS = [
   'purchase_and_deliver',
 ] as const;
 const Product = z.enum(PRODUCTS);
+type FinanceProduct = (typeof PRODUCTS)[number];
 const KoboString = z.string().regex(/^[1-9]\d{0,17}$/);
 const Adjustments = z
   .object(Object.fromEntries(NUMERIC_TERMS.map((k) => [k, z.number().int().optional()])) as Record<string, z.ZodOptional<z.ZodNumber>>)
@@ -58,7 +59,7 @@ const LiveBody = z.object({ live: z.boolean() });
 function http(err: unknown): never {
   if (err instanceof LendingError) {
     if (err.code === 'not_found' || err.code === 'tier_not_found') throw new NotFoundException(err.code);
-    if (['invalid_status', 'deposit_not_paid', 'fee_not_open', 'no_asset'].includes(err.code)) {
+    if (['invalid_status', 'deposit_not_paid', 'fee_not_open', 'no_asset', 'no_school_details'].includes(err.code)) {
       throw new ConflictException({ error: err.code, message: err.message });
     }
     throw new BadRequestException({ error: err.code, message: err.message });
@@ -96,6 +97,16 @@ export class LendingAdminController {
   async setLive(@Param('product') product: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     const p = parseBody(z.enum([...PRODUCTS, 'dispatch']), product);
     const { live } = parseBody(LiveBody, body);
+    if (live && p !== 'dispatch') {
+      // A live product takes applications; without tiers (or, when signing is required, an approved
+      // agreement) none of them could ever be approved or signed.
+      const tiers = await this.lending.currentTiers(p);
+      if (tiers.length === 0) throw new ConflictException({ error: 'no_tiers', message: 'Publish at least one pricing tier for this product before switching it live.' });
+      if (this.lending.requireSignedContract) {
+        const t = await this.pool.query(`SELECT 1 FROM contract_template WHERE product_code = $1 AND status = 'approved' LIMIT 1`, [p]);
+        if (!t.rowCount) throw new ConflictException({ error: 'no_template', message: 'Approve an agreement template for this product before switching it live.' });
+      }
+    }
     await this.pool.query(
       'UPDATE product_setting SET live = $2, updated_by = $3, updated_at = now() WHERE product_code = $1',
       [p, live, auth.sub],
@@ -129,17 +140,19 @@ export class LendingAdminController {
       .catch(http);
   }
 
-  /** Loads the clearly-labelled placeholder motorcycle tiers where no tier exists yet. */
+  /** Loads the clearly-labelled placeholder tiers for every finance product where none exists yet. */
   @StaffRoles('super_admin')
   @Post('tiers/seed-placeholders')
   @HttpCode(200)
   async seed(@Auth() auth: AccessClaims) {
-    const existing = new Set((await this.lending.currentTiers('motorcycle_ride_to_own')).map((t) => t.tier));
     const created: string[] = [];
-    for (const [tier, config] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
-      if (existing.has(tier)) continue;
-      await this.lending.publishTier('motorcycle_ride_to_own', tier, config, { actorId: auth.sub, isPlaceholder: true });
-      created.push(tier);
+    for (const [product, tiers] of Object.entries(PLACEHOLDER_TIERS) as [FinanceProduct, (typeof PLACEHOLDER_TIERS)[FinanceProduct]][]) {
+      const existing = new Set((await this.lending.currentTiers(product)).map((t) => t.tier));
+      for (const [tier, config] of Object.entries(tiers)) {
+        if (existing.has(tier)) continue;
+        await this.lending.publishTier(product, tier, config, { actorId: auth.sub, isPlaceholder: true });
+        created.push(`${product}:${tier}`);
+      }
     }
     return { created };
   }

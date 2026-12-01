@@ -9,7 +9,7 @@ import { MemoryDocumentStore, SandboxMessaging } from '@project/adapters';
 import { ContractsService } from '@project/contracts';
 import { DispatchService, PayoutService, PLACEHOLDER_PAYOUT_SETTINGS, PLACEHOLDER_PRICING } from '@project/dispatch';
 import { SandboxCheckout, SandboxPayouts, SandboxRoutes } from '@project/adapters';
-import { LendingService, MOTORCYCLE_PLACEHOLDER_TIERS } from '@project/finance';
+import { LendingService, PLACEHOLDER_TIERS } from '@project/finance';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
 
@@ -29,19 +29,24 @@ try {
   const by = admin.person_id;
 
   const lending = new LendingService(pool);
-  const existing = new Set((await lending.currentTiers('motorcycle_ride_to_own')).map((t) => t.tier));
-  for (const [tier, cfg] of Object.entries(MOTORCYCLE_PLACEHOLDER_TIERS)) {
-    if (existing.has(tier)) continue;
-    await lending.publishTier('motorcycle_ride_to_own', tier, cfg, { actorId: by, isPlaceholder: true });
-    done.push(`tier ${tier}`);
+  let tiers = 0;
+  for (const [product, set] of Object.entries(PLACEHOLDER_TIERS) as [keyof typeof PLACEHOLDER_TIERS, (typeof PLACEHOLDER_TIERS)[keyof typeof PLACEHOLDER_TIERS]][]) {
+    const existing = new Set((await lending.currentTiers(product)).map((t) => t.tier));
+    for (const [tier, cfg] of Object.entries(set)) {
+      if (existing.has(tier)) continue;
+      await lending.publishTier(product, tier, cfg, { actorId: by, isPlaceholder: true });
+      tiers++;
+    }
   }
+  if (tiers) done.push(`placeholder tiers (${tiers})`);
 
   const contracts = new ContractsService(pool, messaging, new MemoryDocumentStore(), {
     otpPepper: config.AUTH_OTP_PEPPER,
     signingBaseUrl: config.SIGNING_BASE_URL ?? 'http://localhost:5175/sign/',
     linkTtlHours: 72,
   });
-  if (await contracts.seedPlaceholderTemplate(by)) done.push('placeholder contract template');
+  const templates = await contracts.seedPlaceholderTemplate(by);
+  if (templates.length) done.push(`placeholder agreements (${templates.length})`);
 
   const dispatch = new DispatchService(pool, new SandboxRoutes(), new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET), messaging, { codePepper: Buffer.alloc(32) });
   if (!(await dispatch.currentPricing())) {
