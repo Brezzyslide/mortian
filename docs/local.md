@@ -42,6 +42,8 @@ It is safe to run again: it skips what already exists.
 pnpm local
 ```
 
+Each start rebuilds what changed and applies new database migrations, so after `git pull` just run `pnpm local` again.
+
 | App | Address |
 | --- | --- |
 | Customer app | http://localhost:5173/app/ |

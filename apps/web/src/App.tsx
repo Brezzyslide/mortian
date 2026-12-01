@@ -86,6 +86,10 @@ export const STATUS: Record<string, { label: string; tone: 'good' | 'warn' | 'ba
   written_off: { label: 'Closed', tone: 'neutral', explain: 'This account is closed. Call us to discuss it.' },
 };
 const status = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as const, explain: '' };
+/** Statuses with a repayment plan running: only these show an amount left to pay. */
+const PLAN_RUNNING = new Set(['deposit_paid', 'active', 'in_arrears', 'repossession_review', 'repossessed']);
+/** Statuses after which the customer can apply for the same product again. */
+const FINISHED = new Set(['declined', 'withdrawn', 'settled', 'title_transferred', 'closed_recovered', 'written_off']);
 
 // ---------------- routing (no library) ----------------
 
@@ -327,7 +331,8 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
               </span>
               <span className={`badge ${s.tone}`}>{s.label}</span>
             </div>
-            {BigInt(a.outstanding) > 0n && (
+            {!PLAN_RUNNING.has(a.status) && s.explain && <div className="small muted">{s.explain}</div>}
+            {PLAN_RUNNING.has(a.status) && BigInt(a.outstanding) > 0n && (
               <>
                 <div style={{ marginTop: 10 }}>
                   <Figure amount={a.outstanding} />
@@ -354,14 +359,16 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
           </button>
         );
       })}
-      <Offers go={go} />
+      {accounts && <Offers go={go} taken={accounts.filter((a) => !FINISHED.has(a.status)).map((a) => a.productCode)} />}
     </section>
   );
 }
 
 /** What the customer can start now: live finance products, deliveries, riding. */
-function Offers({ go }: { go: (p: string) => void }) {
-  const open = useOpenNow();
+function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
+  const all = useOpenNow();
+  // A product they already have open is not offered again (a second application would be refused).
+  const open = all && { ...all, products: all.products.filter((p) => !taken.includes(p.productCode)) };
   const { rider } = useRider();
   if (!open) return null;
   const ride = open.deliveries && rider === null;
