@@ -747,3 +747,33 @@ describe('landing and home', () => {
     expect(await screen.findByText('Nothing new is open right now. Check back soon.')).toBeInTheDocument();
   });
 });
+
+describe('home account cards', () => {
+  it('an application under review shows what happens next, not an amount left to pay, and its product is not offered again', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) =>
+      path === '/me'
+        ? { status: 200, body: ME }
+        : path === '/me/accounts'
+          ? {
+              status: 200,
+              body: {
+                accounts: [
+                  { reference: 'FA-000001', productCode: 'motorcycle_ride_to_own', productName: 'Motorcycle ride-to-own', status: 'applied', outstanding: '500000', missed: { instalments: 0, amount: '0', toClear: '0', daysOverdue: 0 }, next: null, paidOffPercent: 0 },
+                ],
+              },
+            }
+          : path === '/products'
+            ? { status: 200, body: { products: [{ productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: 'x' }, { productCode: 'phone_financing', name: 'Phone on instalments', summary: 'y' }], deliveries: false } }
+            : path === '/me/rider'
+              ? { status: 404, body: {} }
+              : undefined;
+    render(<App />);
+    expect(await screen.findByText('Under review')).toBeInTheDocument();
+    expect(screen.getByText('We have your application. Our team will review it and contact you.')).toBeInTheDocument();
+    expect(screen.queryByText('left to pay on your plan')).toBeNull();
+    expect(screen.queryByText('₦5,000')).toBeNull();
+    expect(await screen.findByRole('button', { name: /Phone on instalments/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Motorcycle ride-to-own.*Apply/ })).toBeNull();
+  });
+});

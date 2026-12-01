@@ -209,6 +209,11 @@ function start() {
     if (!has('docker info')) fail('Docker is not running. Start Docker Desktop and run this again.');
     run(`${compose()} up -d db`);
   }
+  // Always run what was last pulled: rebuild (seconds when nothing changed) and apply any new
+  // database migrations. Without this the API keeps serving the previous build.
+  say('Building what changed and updating the database…');
+  run('pnpm build');
+  run('node apps/api/dist/cli/migrate.js', env);
   // Set LOCAL_NETWORK=1 to open the apps to phones on the same Wi-Fi.
   const host = process.env.LOCAL_NETWORK ? ['--host'] : [];
   const procs = [
