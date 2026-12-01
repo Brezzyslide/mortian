@@ -7,15 +7,19 @@ export interface OpenNow {
   deliveries: boolean;
 }
 
-/** What is open right now. Public: the landing page reads it before anyone signs in. */
-export function useOpenNow(): OpenNow | null {
+/**
+ * What is open right now. Public: the landing page reads it before anyone signs in.
+ * `failed` is kept apart from "nothing open", so a broken call never reads as "nothing to offer".
+ */
+export function useOpenNow(): { open: OpenNow | null; failed: boolean } {
   const [open, setOpen] = useState<OpenNow | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     api<OpenNow>('/products')
       .then(setOpen)
-      .catch(() => setOpen({ products: [], deliveries: false }));
+      .catch(() => setFailed(true));
   }, []);
-  return open;
+  return { open, failed };
 }
 
 const STEPS = [
@@ -27,7 +31,7 @@ const STEPS = [
 
 /** The signed-out front page. Every button leads to SMS sign-in, then to what was chosen. */
 export function Landing({ signIn }: { signIn: (next?: string) => void }) {
-  const open = useOpenNow();
+  const { open } = useOpenNow();
   const bike = open?.products.some((p) => p.productCode === 'motorcycle_ride_to_own');
 
   return (
