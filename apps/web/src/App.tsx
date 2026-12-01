@@ -5,7 +5,7 @@ import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveryView, SendParcel } from './Deliveries';
 import { ProfileTab } from './Profile';
-import { EarningsTab, TripsTab, useRider } from './Rider';
+import { EarningsTab, TripsTab, tripsLabel, useRider } from './Rider';
 import { Landing, useOpenNow } from './Landing';
 
 // ---------------- types ----------------
@@ -208,9 +208,10 @@ const TABS: { tab: Tab; label: string; path: string; icon: ReactNode }[] = [
 ];
 
 function TabBar({ active, go }: { active: Tab; go: (p: string) => void }) {
+  const { rider } = useRider();
   return (
     <nav className="tabbar" aria-label="Main">
-      {TABS.map((t) => (
+      {TABS.map((t) => ({ ...t, label: t.tab === 'trips' ? tripsLabel(rider) : t.label })).map((t) => (
         <button key={t.tab} className={t.tab === active ? 'active' : undefined} aria-current={t.tab === active ? 'page' : undefined} onClick={() => go(t.path)}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             {t.icon}
@@ -366,10 +367,11 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
 
 /** What the customer can start now: live finance products, deliveries, riding. */
 function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
-  const all = useOpenNow();
+  const { open: all, failed } = useOpenNow();
   // A product they already have open is not offered again (a second application would be refused).
   const open = all && { ...all, products: all.products.filter((p) => !taken.includes(p.productCode)) };
   const { rider } = useRider();
+  if (failed) return <ErrorBox error="Could not load what we offer. Check your connection and open Home again." />;
   if (!open) return null;
   const ride = open.deliveries && rider === null;
   if (open.products.length === 0 && !open.deliveries) return <p className="small muted">Nothing new is open right now. Check back soon.</p>;

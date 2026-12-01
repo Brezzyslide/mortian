@@ -125,11 +125,14 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-NG', { timeZone: 
 
 // ---------------- Trips tab ----------------
 
+/** Riders see their trips; everyone else sees the parcels they send. */
+export const tripsLabel = (rider: Rider | null | undefined) => (rider && rider.status !== 'pending' ? 'Trips' : 'Parcels');
+
 export function TripsTab({ go }: { go: (p: string) => void }) {
   const { rider, error, reload } = useRider();
   return (
     <section>
-      <h1>Trips</h1>
+      <h1>{rider === undefined ? '\u00a0' : tripsLabel(rider)}</h1>
       <ErrorBox error={error} />
       {rider?.status === 'active' && <RiderWork rider={rider} reload={reload} />}
       {rider?.status === 'suspended' && (

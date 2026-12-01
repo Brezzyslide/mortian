@@ -282,7 +282,7 @@ describe('sending a parcel', () => {
     });
   }
 
-  it('the Trips tab offers it only once deliveries are live', async () => {
+  it('the Parcels tab offers it only once deliveries are live', async () => {
     setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
     let live = false;
     handler = (path) =>
@@ -290,7 +290,7 @@ describe('sending a parcel', () => {
     const user = userEvent.setup();
     const { unmount } = render(<App />);
     await screen.findByText('Hello, Bola');
-    await user.click(screen.getByRole('button', { name: 'Trips' }));
+    await user.click(await screen.findByRole('button', { name: 'Parcels' }));
     await waitFor(() => expect(calls.some((c) => c.path === '/me/dispatch')).toBe(true));
     expect(screen.queryByRole('button', { name: 'Send a parcel' })).toBeNull();
     unmount();
@@ -453,7 +453,7 @@ describe('tabs and the rider app', () => {
     });
   }
 
-  it('a bottom menu moves between Home, Trips, Earnings and Profile and marks where you are', async () => {
+  it('a bottom menu moves between Home, Parcels, Earnings and Profile and marks where you are', async () => {
     const user = userEvent.setup();
     signedIn();
     handler = (path) =>
@@ -463,8 +463,9 @@ describe('tabs and the rider app', () => {
     expect(screen.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByText('Your documents')).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Trips' }));
-    expect(await screen.findByRole('heading', { name: 'Trips' })).toBeInTheDocument();
+    // not a rider: the tab is about the parcels they send
+    await user.click(await screen.findByRole('button', { name: 'Parcels' }));
+    expect(await screen.findByRole('heading', { name: 'Parcels' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Send a parcel' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/app/trips');
 
@@ -731,7 +732,8 @@ describe('landing and home', () => {
     isRider = true;
     render(<App />);
     await screen.findByRole('button', { name: /Send a parcel/ });
-    await waitFor(() => expect(calls.filter((c) => c.path === '/me/rider').length).toBe(2));
+    // a rider: the tab is their trips, and they are not invited to ride again
+    expect(await screen.findByRole('button', { name: 'Trips' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Earn as a rider/ })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: /Motorcycle ride-to-own/ }));
@@ -775,5 +777,16 @@ describe('home account cards', () => {
     expect(screen.queryByText('₦5,000')).toBeNull();
     expect(await screen.findByRole('button', { name: /Phone on instalments/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Motorcycle ride-to-own.*Apply/ })).toBeNull();
+  });
+});
+
+describe('home when the offers cannot load', () => {
+  it('says it could not load, rather than claiming nothing is open', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/accounts' ? { status: 200, body: { accounts: [] } } : path === '/products' ? { status: 404, body: {} } : undefined;
+    render(<App />);
+    expect(await screen.findByText(/Could not load what we offer/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing new is open/)).toBeNull();
   });
 });
