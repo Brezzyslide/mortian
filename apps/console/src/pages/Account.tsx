@@ -8,6 +8,7 @@ import { bps, dateTime, naira, toKobo } from '../format';
 import { AssetPanel } from './Assets';
 import { DocumentsPanel } from './DocumentsPanel';
 import { NoticesPanel } from './NoticesPanel';
+import { SchoolPanel } from './SchoolPanel';
 import { ContractsPanel, GuarantorsPanel } from './ContractPanels';
 
 export interface Statement {
@@ -109,7 +110,11 @@ export function Account() {
           {st.status === 'applied' && can('underwriter') && <ApproveForm st={st} onDone={reload} />}
           {['applied', 'approved', 'contracted'].includes(st.status) && <GuarantorsPanel reference={reference} status={st.status} />}
           {st.status !== 'applied' && <ContractsPanel reference={reference} status={st.status} onChanged={reload} />}
-          {st.productCode !== 'school_fee_financing' && <AssetPanel reference={reference} status={st.status} onChanged={reload} />}
+          {st.productCode === 'school_fee_financing' ? (
+            <SchoolPanel reference={reference} status={st.status} />
+          ) : (
+            <AssetPanel reference={reference} status={st.status} onChanged={reload} />
+          )}
           {['contracted', 'deposit_paid'].includes(st.status) && can('manager') && <ActivateForm st={st} onDone={reload} />}
           {st.status === 'repossession_review' && can('collections') && <RepossessionForm st={st} onDone={reload} />}
           {st.status === 'repossessed' && can('collections') && <RequestForm st={st} kind="release" onDone={reload} />}
@@ -277,7 +282,7 @@ function ApproveForm({ st, onDone }: { st: Statement; onDone: () => void }) {
             </select>
           </label>
           <label>
-            Asset price (₦)
+            {st.productCode === 'school_fee_financing' ? 'School fees (₦)' : 'Asset price (₦)'}
             <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="1,500,000" required />
           </label>
         </div>
@@ -348,10 +353,11 @@ function ActivateForm({ st, onDone }: { st: Statement; onDone: () => void }) {
   const action = useAction();
   return (
     <div className="panel">
-      <h2>Hand over and activate</h2>
+      <h2>{st.productCode === 'school_fee_financing' ? 'Start the loan' : 'Hand over and activate'}</h2>
       <p className="muted">
         The contract is fully signed. Needs the deposit in credit (now {naira(st.credit)}). Generates the repayment schedule from the
         frozen terms.
+        {st.productCode === 'school_fee_financing' && ' The fee is then owed to the school until finance records the transfer.'}
       </p>
       <form
         className="row"
@@ -364,7 +370,7 @@ function ActivateForm({ st, onDone }: { st: Statement; onDone: () => void }) {
           Start date (optional)
           <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
         </label>
-        <button disabled={action.busy}>Activate</button>
+        <button disabled={action.busy}>{st.productCode === 'school_fee_financing' ? 'Start loan' : 'Activate'}</button>
       </form>
       <ErrorBox error={action.error} />
     </div>

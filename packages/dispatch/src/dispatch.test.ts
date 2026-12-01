@@ -4,6 +4,7 @@ import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapt
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { accountBalance, bookNet } from '@project/ledger';
 import { DispatchService, dsp, fareFor, PLACEHOLDER_PRICING, QUOTE_TTL_MS } from './service.js';
+import { OFFICE_DEPOSITS, OfficeCashService } from './office-cash.js';
 
 let db: TestDatabase;
 let now = new Date('2026-12-01T09:00:00Z');
@@ -528,5 +529,76 @@ describe('rider earnings totals', () => {
     } finally {
       now = saved;
     }
+  });
+});
+
+describe('banking office cash', () => {
+  async function cashIn(amount: bigint, receipt: string) {
+    const rider = await activeRider();
+    const ref = (await svc.rider(rider)).reference;
+    const { postEntry } = await import('@project/ledger');
+    await postEntry(db.pool, {
+      idempotencyKey: `test-debt:${ref}`,
+      source: 'system',
+      actorId: 'test',
+      occurredAt: now,
+      description: 'earlier cash commissions',
+      lines: [
+        { account: dsp.rider(ref), side: 'debit', amount: amount as never },
+        { account: dsp.commission, side: 'credit', amount: amount as never },
+      ],
+    });
+    await svc.recordOfficeCash(rider, staff, amount, receipt);
+  }
+
+  it('finance banks what the office holds, never more; slips are used once; another manager confirms', async () => {
+    const office = new OfficeCashService(db.pool, clock);
+    const manager = await person('Manager');
+    const startHeld = await accountBalance(db.pool, dsp.officeCash);
+    await cashIn(500_000n, 'RCPT-BANK-1');
+    await cashIn(250_000n, 'RCPT-BANK-2');
+    const held = startHeld + 750_000n;
+    expect(BigInt((await office.summary()).heldKobo)).toBe(held);
+
+    await expect(office.recordDeposit(staff, { amountKobo: held + 1n, depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' })).rejects.toMatchObject({ code: 'more_than_held' });
+    await expect(office.recordDeposit(staff, { amountKobo: 0n, depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(office.recordDeposit(staff, { amountKobo: 1n, depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-12-02' })).rejects.toMatchObject({ code: 'invalid_input' }); // future (Lagos)
+    await expect(office.recordDeposit(staff, { amountKobo: 1n, depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-10-01' })).rejects.toMatchObject({ code: 'invalid_input' }); // too old
+    await expect(office.recordDeposit(staff, { amountKobo: 1n, depositSlip: 'x', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' })).rejects.toMatchObject({ code: 'invalid_input' });
+
+    const d = await office.recordDeposit(staff, { amountKobo: 700_000n, depositSlip: 'SLIP-001', bankName: ' Sandbox  Bank ', bankedOn: '2026-12-01' });
+    expect(d).toMatchObject({ amountKobo: '700000', depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-12-01', confirmedAt: null });
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBe(held - 700_000n);
+    expect(await accountBalance(db.pool, OFFICE_DEPOSITS)).toBeGreaterThanOrEqual(700_000n);
+    await expect(office.recordDeposit(staff, { amountKobo: 1n, depositSlip: 'SLIP-001', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' })).rejects.toMatchObject({ code: 'slip_used' });
+
+    const s1 = await office.summary();
+    expect(s1.unconfirmed.count).toBeGreaterThanOrEqual(1);
+    expect(s1.receipts.map((r) => r.receiptNumber)).toEqual(expect.arrayContaining(['RCPT-BANK-1', 'RCPT-BANK-2']));
+
+    await expect(office.confirmDeposit(staff, d.reference)).rejects.toMatchObject({ code: 'same_person' });
+    const ok = await office.confirmDeposit(manager, d.reference);
+    expect(ok.confirmedBy).toBe(manager);
+    await expect(office.confirmDeposit(manager, d.reference)).rejects.toMatchObject({ code: 'already_confirmed' });
+    await expect(office.confirmDeposit(manager, 'OD-999999')).rejects.toMatchObject({ code: 'not_found' });
+
+    // fixed in the database too
+    await expect(db.pool.query(`UPDATE office_cash_deposit SET amount_kobo = 1 WHERE reference = $1`, [d.reference])).rejects.toThrow(/fixed/);
+    await expect(db.pool.query(`DELETE FROM office_cash_deposit WHERE reference = $1`, [d.reference])).rejects.toThrow(/cannot be deleted/);
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
+
+  it('two deposits at once cannot together take more than is held', async () => {
+    const office = new OfficeCashService(db.pool, clock);
+    await cashIn(300_000n, 'RCPT-RACE-1');
+    const held = await accountBalance(db.pool, dsp.officeCash);
+    const half = held / 2n + 1n;
+    const results = await Promise.allSettled([
+      office.recordDeposit(staff, { amountKobo: half, depositSlip: 'SLIP-RACE-A', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' }),
+      office.recordDeposit(staff, { amountKobo: half, depositSlip: 'SLIP-RACE-B', bankName: 'Sandbox Bank', bankedOn: '2026-12-01' }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected').map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['more_than_held']);
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBeGreaterThanOrEqual(0n);
   });
 });

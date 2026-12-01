@@ -19,6 +19,8 @@ import { InfraModule, type InfraOverrides } from './infra.module.js';
 import { ArrearsAdminController } from './lending/arrears-admin.controller.js';
 import { LendingAdminController } from './lending/lending-admin.controller.js';
 import { MeAccountsController, PublicProductsController } from './lending/me-accounts.controller.js';
+import { SchoolFeeErrorFilter, SchoolFeesController } from './lending/school-fees.controller.js';
+import { OfficeCashController, OfficeCashErrorFilter } from './dispatch/office-cash.controller.js';
 import { PaymentsAdminController } from './payments/payments-admin.controller.js';
 import { WebhooksController } from './payments/webhooks.controller.js';
 
@@ -50,6 +52,8 @@ export class AppModule {
         ArrearsAdminController,
         MeAccountsController,
         PublicProductsController,
+        SchoolFeesController,
+        OfficeCashController,
         ContractsAdminController,
         SigningController,
       ],
@@ -59,6 +63,8 @@ export class AppModule {
         { provide: APP_FILTER, useClass: ContractErrorFilter },
         { provide: APP_FILTER, useClass: AssetErrorFilter },
         { provide: APP_FILTER, useClass: LendingErrorFilter },
+        { provide: APP_FILTER, useClass: SchoolFeeErrorFilter },
+        { provide: APP_FILTER, useClass: OfficeCashErrorFilter },
         { provide: APP_FILTER, useClass: DocumentErrorFilter },
         { provide: APP_FILTER, useClass: DispatchErrorFilter },
         { provide: APP_FILTER, useClass: PayoutErrorFilter },

@@ -20,7 +20,8 @@ Arrears, penalty, repossession and reactivation: see [arrears.md](arrears.md).
 
 - Each product has tiers (A, B, C…). A tier sets every term's default, floor and ceiling, plus frequency and interest method.
 - Publishing a tier creates a new **version**; old versions and any account approved on them never change.
-- `MOTORCYCLE_PLACEHOLDER_TIERS` exist only so the system runs end to end. Every account approved on them is marked `isPlaceholderTerms: true` in statements. **They are not pricing recommendations.**
+- `PLACEHOLDER_TIERS` (one set per finance product; the motorcycle set is `MOTORCYCLE_PLACEHOLDER_TIERS`) exist only so the system runs end to end. Products differ only in price range and term (days); every other rule is the motorcycle's. Every account approved on them is marked `isPlaceholderTerms: true` in statements. **They are not pricing recommendations.**
+- A product cannot be switched live without at least one tier and, where signing is required, an approved agreement template (`409 no_tiers` / `no_template`). Otherwise it would take applications that could never be approved or signed.
 
 | Term | Unit |
 | --- | --- |
@@ -30,6 +31,17 @@ Arrears, penalty, repossession and reactivation: see [arrears.md](arrears.md).
 | `tenorPeriods` | number of instalments |
 | `graceDays`, `repossessionReviewDaysOverdue`, `reactivationWindowDays` | days |
 | `guarantorsRequired` | count |
+
+## School fees
+
+School fees finance no asset. The approved "price" is the fee.
+
+1. An underwriter records the school, pupil, term and the school's bank account (`POST /admin/lending/accounts/:ref/school`). The agreement names them, so they are fixed once an agreement is issued; issuing without them is refused (`school_details_missing`).
+2. The agreement is the school fee loan wording: no asset, no repossession. Falling behind leads to the guarantors being asked to pay; the borrower's key terms say so and that no cash is paid to them.
+3. Starting the loan (activation) posts the fee as owed to the school (`fin:payable:school:<ref>`) instead of an asset sale, and is refused without school details (`no_school_details`).
+4. Finance records the bank transfer that paid the school (`POST /admin/lending/accounts/:ref/school/paid`, transfer reference): debit the payable, credit `fin:clearing:disbursements`. Once only; the person who recorded the bank details cannot record the payment.
+
+The customer sees the school, pupil and term, and when we paid it; never the school's bank details.
 
 ## Approval
 

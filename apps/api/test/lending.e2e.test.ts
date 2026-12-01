@@ -77,7 +77,9 @@ describe('motorcycle ride-to-own over HTTP', () => {
 
   it('super admin seeds placeholder tiers and switches the product live', async () => {
     const seed = await http.post('/v1/admin/lending/tiers/seed-placeholders').set(bearer('root')).expect(200);
-    expect(seed.body.created).toEqual(['A', 'B', 'C']);
+    expect(seed.body.created).toEqual(expect.arrayContaining(['motorcycle_ride_to_own:A', 'motorcycle_ride_to_own:B', 'motorcycle_ride_to_own:C', 'phone_financing:A', 'school_fee_financing:C']));
+    expect(seed.body.created).toHaveLength(15);
+    expect((await http.post('/v1/admin/lending/tiers/seed-placeholders').set(bearer('root')).expect(200)).body.created).toEqual([]);
     await http.post('/v1/admin/lending/products/motorcycle_ride_to_own/live').set(bearer('mgr')).send({ live: true }).expect(403);
     await http.post('/v1/admin/lending/products/motorcycle_ride_to_own/live').set(bearer('root')).send({ live: true }).expect(200);
   });

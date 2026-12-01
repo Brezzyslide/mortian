@@ -34,6 +34,7 @@ interface AccountSummary {
 interface Statement {
   reference: string;
   status: string;
+  productCode: string;
   isPlaceholderTerms: boolean;
   outstanding: { principal: string; interest: string; fees: string; penalty: string; total: string };
   credit: string;
@@ -64,6 +65,7 @@ interface Statement {
   } | null;
   deposit: { required: string; paid: string; remaining: string } | null;
   asset: { description: string; idKind: string; identifier: string; plateNumber: string | null } | null;
+  school: { schoolName: string; studentName: string; termLabel: string; paidOn: string | null } | null;
 }
 const PER: Record<string, string> = { daily: 'day', weekly: 'week', fortnightly: 'fortnight', monthly: 'month' };
 
@@ -85,7 +87,17 @@ export const STATUS: Record<string, { label: string; tone: 'good' | 'warn' | 'ba
   withdrawn: { label: 'Withdrawn', tone: 'neutral', explain: 'You withdrew this application.' },
   written_off: { label: 'Closed', tone: 'neutral', explain: 'This account is closed. Call us to discuss it.' },
 };
-const status = (s: string) => STATUS[s] ?? { label: s, tone: 'neutral' as const, explain: '' };
+/** School fees finance no asset: nothing is handed over or recovered; we pay the school. */
+const SCHOOL_STATUS: Record<string, string> = {
+  contracted: 'Pay your deposit to the account below. We will then pay the school.',
+  deposit_paid: 'We will pay the school and text you when it is done.',
+  active: 'We have paid the school. Keep paying on time.',
+  repossession_review: 'Your account is under review. Pay the amount below by the deadline, or your guarantors may be asked to pay.',
+};
+const status = (s: string, product?: string) => {
+  const base = STATUS[s] ?? { label: s, tone: 'neutral' as const, explain: '' };
+  return product === 'school_fee_financing' && SCHOOL_STATUS[s] ? { ...base, label: s === 'repossession_review' ? 'Under review' : base.label, explain: SCHOOL_STATUS[s] } : base;
+};
 /** Statuses with a repayment plan running: only these show an amount left to pay. */
 const PLAN_RUNNING = new Set(['deposit_paid', 'active', 'in_arrears', 'repossession_review', 'repossessed']);
 /** Statuses after which the customer can apply for the same product again. */
@@ -322,7 +334,7 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
       {accounts === null && !error && <p className="muted">Loading your accounts…</p>}
       {!!accounts?.length && <div className="label">Your accounts</div>}
       {accounts?.map((a) => {
-        const s = status(a.status);
+        const s = status(a.status, a.productCode);
         return (
           <button key={a.reference} className="card" onClick={() => go(`/app/accounts/${a.reference}`)}>
             <div className="row">
@@ -518,7 +530,7 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
       </section>
     );
   if (!st) return <p className="muted">Loading…</p>;
-  const s = status(st.status);
+  const s = status(st.status, st.productCode);
   const upcoming = st.schedule.filter((i) => i.state !== 'paid');
   const rows = showAll ? st.schedule : upcoming.slice(0, 6);
 
@@ -588,12 +600,24 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
             {st.status === 'approved'
               ? 'Sign your agreement first (we will text you the link). Then pay the deposit into the account below.'
               : BigInt(st.deposit.remaining) > 0n
-                ? `Pay ${naira(st.deposit.remaining)} into the account below. We will contact you to arrange handover once it arrives.`
-                : 'Deposit paid. We will contact you to arrange handover.'}
+                ? `Pay ${naira(st.deposit.remaining)} into the account below. ${st.productCode === 'school_fee_financing' ? 'We pay the school once it arrives.' : 'We will contact you to arrange handover once it arrives.'}`
+                : st.productCode === 'school_fee_financing'
+                  ? 'Deposit paid. We will pay the school and text you.'
+                  : 'Deposit paid. We will contact you to arrange handover.'}
           </div>
         </div>
       )}
       {st.terms && <TermsPanel t={st.terms} />}
+      {st.school && (
+        <div className="panel">
+          <h2>School fees</h2>
+          <div>{st.school.schoolName}</div>
+          <div className="small muted">
+            {st.school.studentName} · {st.school.termLabel}
+          </div>
+          <div className="small">{st.school.paidOn ? `We paid the school on ${date(st.school.paidOn)}.` : 'We pay the school directly. No cash is paid to you.'}</div>
+        </div>
+      )}
       {st.asset && (
         <div className="panel">
           <h2>Your {st.asset.idKind === 'imei' ? 'phone' : 'asset'}</h2>
