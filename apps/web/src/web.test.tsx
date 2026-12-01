@@ -181,7 +181,7 @@ describe('customer app', () => {
     localStorage.setItem('app.refresh', 'dead'.repeat(10));
     handler = (path) => (path === '/auth/refresh' ? { status: 401, body: { error: 'session_reused' } } : { status: 401, body: {} });
     render(<App />);
-    expect(await screen.findByRole('button', { name: 'Get started with your phone number' })).toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: 'Get started' })).length).toBeGreaterThan(0);
     expect(localStorage.getItem('app.refresh')).toBeNull();
     await waitFor(() => expect(calls.filter((c) => c.path === '/auth/refresh').length).toBeLessThanOrEqual(1));
   });
@@ -482,7 +482,7 @@ describe('tabs and the rider app', () => {
   it('no menu before sign-in is finished', async () => {
     handler = () => undefined;
     render(<App />);
-    await screen.findByRole('button', { name: 'Get started with your phone number' });
+    await screen.findAllByRole('button', { name: 'Get started' });
     expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
   });
 
@@ -676,7 +676,7 @@ describe('landing and home', () => {
     expect(screen.getByRole('button', { name: /Earn a living riding/ })).toBeInTheDocument();
     expect(screen.queryByText('How ride-to-own works')).toBeNull();
     for (const v of ['Empowerment', 'Transparency', 'Honesty']) expect(screen.getByText(v)).toBeInTheDocument();
-    expect(screen.getByText(/never ask for money before you sign/)).toBeInTheDocument();
+    expect(screen.getByText('No payment before you sign.')).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/products')?.auth).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByLabelText('Phone number')).toBeInTheDocument();
