@@ -92,10 +92,11 @@ describe('motorcycle ride-to-own over HTTP', () => {
 
   it('lists live products without signing in, and nothing about anyone', async () => {
     const r = await http.get('/v1/products').expect(200);
-    expect(r.body).toEqual({
+    expect(r.body).toMatchObject({
       products: [{ productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: expect.stringContaining('daily') }],
       deliveries: false,
     });
+    expect(r.body.comingSoon.map((p: { productCode: string }) => p.productCode).sort()).toEqual(['business_equipment_finance', 'phone_financing', 'purchase_and_deliver', 'school_fee_financing']);
   });
 
   it('needs a full name before applying, and rejects nonsense names', async () => {

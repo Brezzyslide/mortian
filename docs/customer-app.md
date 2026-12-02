@@ -6,7 +6,7 @@
 
 | Screen | What it shows / does |
 |---|---|
-| Landing | Signed out at `/app/`: what is open now (live products from the public `GET /v1/products`, deliveries and riding when dispatch is live), how ride-to-own works (only while it is live), "pay nothing before you sign", support and the company's legal name and registered address from `brand.ts`. Every button goes to sign-in with a return path; after sign-in the customer lands where they were headed (only paths inside `/app/` are followed). |
+| Landing | Signed out at `/app/`: what is open now, then what is built but not open yet under **Coming soon** (not clickable) (live products from the public `GET /v1/products`, deliveries and riding when dispatch is live), how ride-to-own works (only while it is live), "pay nothing before you sign", support and the company's legal name and registered address from `brand.ts`. Every button goes to sign-in with a return path; after sign-in the customer lands where they were headed (only paths inside `/app/` are followed). |
 | Sign in | `/app/signin`. Phone number, then the 6-digit SMS code. Stays signed in on the phone (see Sessions). |
 | Your name | Required once before applying: full name as on their ID. It goes on agreements. |
 | Menu | Once signed in and named, a bottom bar: **Home · Trips · Earnings · Profile**. The Trips tab is labelled **Parcels** for anyone who is not an approved rider. Sub-screens keep their parent tab marked (Apply and Account under Home; Send and Delivery under Trips). |

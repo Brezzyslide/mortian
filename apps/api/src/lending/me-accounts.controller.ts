@@ -44,9 +44,12 @@ export class PublicProductsController {
   async products() {
     const { rows } = await this.pool.query<{ product_code: string }>(`SELECT product_code FROM product_setting WHERE live ORDER BY product_code`);
     const live = rows.map((r) => r.product_code);
+    const codes = Object.keys(PRODUCT_INFO) as (keyof typeof PRODUCT_INFO)[];
     return {
-      products: live.filter((c): c is keyof typeof PRODUCT_INFO => c in PRODUCT_INFO).map((c) => ({ productCode: c, ...PRODUCT_INFO[c] })),
+      products: codes.filter((c) => live.includes(c)).map((c) => ({ productCode: c, ...PRODUCT_INFO[c] })),
       deliveries: live.includes('dispatch'),
+      // Everything built but not open yet, so the landing page can say what is coming.
+      comingSoon: codes.filter((c) => !live.includes(c)).map((c) => ({ productCode: c, ...PRODUCT_INFO[c] })),
     };
   }
 }

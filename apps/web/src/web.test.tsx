@@ -814,3 +814,29 @@ describe('home when the offers cannot load', () => {
     expect(screen.queryByText(/Nothing new is open/)).toBeNull();
   });
 });
+
+describe('landing when little is open', () => {
+  it('shows what is coming instead of an empty page, and coming-soon items cannot be applied for', async () => {
+    handler = (path) =>
+      path === '/products'
+        ? {
+            status: 200,
+            body: {
+              products: [],
+              deliveries: false,
+              comingSoon: [
+                { productCode: 'motorcycle_ride_to_own', name: 'Motorcycle ride-to-own', summary: 'x' },
+                { productCode: 'school_fee_financing', name: 'School fees', summary: 'y' },
+              ],
+            },
+          }
+        : undefined;
+    render(<App />);
+    expect(await screen.findByText('Coming soon')).toBeInTheDocument();
+    expect(screen.getByText('School fees')).toBeInTheDocument();
+    expect(screen.getByText('We pay the school.')).toBeInTheDocument();
+    expect(screen.getByText('Send across town')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /School fees/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Send across town/ })).toBeNull();
+  });
+});
