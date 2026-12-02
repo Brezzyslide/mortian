@@ -2,7 +2,7 @@ import { renderAgreementPdf } from './pdf.js';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { DocumentStore, Messaging } from '@project/adapters';
 import { brand, formatNaira, kobo } from '@project/domain';
-import { depositOf, financedPrincipalOf, generateSchedule, lagosDate, payeeOf, type SchoolPayee, type TermSet } from '@project/finance';
+import { aprOf, depositOf, financedPrincipalOf, generateSchedule, lagosDate, payeeOf, type SchoolPayee, type TermSet } from '@project/finance';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { keyTerms, PLACEHOLDER_TEMPLATES, render, unknownPlaceholders, type Placeholder } from './template.js';
 
@@ -741,6 +741,7 @@ function fieldValues(
     'borrower.name': fa.full_name ?? 'the borrower',
     'borrower.phone': fa.phone ?? '',
     'asset.description': asset,
+    'interest.apr': pct(aprOf(terms).aprBps),
     'asset.price': n(BigInt(terms.assetPriceKobo)),
     'deposit.amount': n(depositOf(terms)),
     'financed.amount': n(financedPrincipalOf(terms)),
