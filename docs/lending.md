@@ -32,6 +32,16 @@ Arrears, penalty, repossession and reactivation: see [arrears.md](arrears.md).
 | `graceDays`, `repossessionReviewDaysOverdue`, `reactivationWindowDays` | days |
 | `guarantorsRequired` | count |
 
+## APR
+
+Every tier shows its true yearly cost (`packages/finance/src/apr.ts`): the nominal annual rate that makes the instalments worth exactly the amount financed (the US TILA method, which the app stores use), plus the compounded effective rate. Upfront fees, when passed in, raise it. It's a disclosure figure only: amounts come from the real kobo schedule and nothing is posted from it.
+
+- `GET /admin/lending/tiers/:product` returns `apr` per tier: at the defaults, the highest reachable within the bounds, the shortest term, and `storeWarnings`.
+- `POST /admin/lending/tiers/apr` previews an unpublished configuration. The console checks it before publishing, and terms the stores refuse (above 36% APR, or repaid in 60 days or less) need a deliberate "publish anyway".
+- Borrowers see it in their key terms before signing: "APR, the true yearly cost of borrowing".
+
+Flat interest charged daily is roughly double its stated rate as an APR: 30% flat over a year is about 64%. The placeholder tiers all break the 36% limit.
+
 ## School fees
 
 School fees finance no asset. The approved "price" is the fee.

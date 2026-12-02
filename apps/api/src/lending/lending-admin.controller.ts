@@ -19,6 +19,8 @@ import {
   LendingError,
   LendingService,
   PLACEHOLDER_TIERS,
+  tierApr,
+  validateTierConfig,
   NUMERIC_TERMS,
   type FinanceProductCode,
   type TierConfig,
@@ -122,7 +124,19 @@ export class LendingAdminController {
   @StaffRoles('underwriter', 'manager')
   @Get('tiers/:product')
   async tiers(@Param('product') product: string) {
-    return { tiers: await this.lending.currentTiers(parseBody(Product, product)) };
+    const tiers = await this.lending.currentTiers(parseBody(Product, product));
+    return { tiers: tiers.map((t) => ({ ...t, apr: tierApr(t.config) })) };
+  }
+
+  /** APR and app-store warnings for a tier configuration before it is published. */
+  @StaffRoles('manager', 'underwriter')
+  @Post('tiers/apr')
+  @HttpCode(200)
+  async aprPreview(@Body() body: unknown) {
+    const { config } = parseBody(z.object({ config: z.unknown() }), body);
+    const problems = validateTierConfig(config as TierConfig);
+    if (problems.length) throw new BadRequestException({ error: 'invalid_config', message: `Check: ${problems.join(', ')}` });
+    return { apr: tierApr(config as TierConfig) };
   }
 
   @StaffRoles('manager')
