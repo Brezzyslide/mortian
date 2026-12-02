@@ -40,6 +40,7 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Refund confirmed by the provider | Dr `dsp:refund_payable:<job>` / Cr `dsp:clearing:<provider>` |
 | Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
 | Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
+| Company-booked delivery (buy and deliver) delivered | Dr `dsp:receivable:company_deliveries` (fare) / Cr `dsp:rider:<R-ref>` (fare − commission) / Cr `dsp:income:commission` |
 | Finance banks office cash | Dr `dsp:bank:office_deposits` / Cr `dsp:cash:office`, against the deposit slip |
 
 A rider's account balance is what they are owed (credit) or owe (debit). A rider owing more than the cash debt limit sees no cash jobs and cannot accept one until it is recovered; in-app jobs remain open to them, and their earnings reduce the debt.
@@ -114,3 +115,17 @@ Console → **Office cash** (finance, manager).
 | GET | `/v1/admin/dispatch/office-cash` | finance, manager |
 | POST | `/v1/admin/dispatch/office-cash/deposits` | finance |
 | POST | `/v1/admin/dispatch/office-cash/deposits/:reference/confirm` | manager |
+
+## Buy and deliver
+
+When a buy-and-deliver account has started, a manager books the delivery of the item from the account page (Console → account → **Delivery to the customer**). They enter the supplier and customer addresses, with coordinates pasted from Google Maps.
+
+- The job is `payment_method = 'company'`: the company pays the fare, so no cash changes hands and riders with cash debt still see it ("Prepaid").
+- The customer is the recipient. It appears among their parcels with the delivery code; they can't cancel it. Staff hold the pickup code and give it to the rider at the supplier.
+- At delivery the fare is owed to the dispatch book by the company (`dsp:receivable:company_deliveries`). Finance settles it between the books; one entry never crosses books.
+- One live delivery per account. Staff can cancel and book again.
+
+| Method | Path | Roles |
+| --- | --- | --- |
+| GET | `/v1/admin/lending/accounts/:ref/delivery` | dispatch_ops, manager, underwriter, finance |
+| POST | `/v1/admin/lending/accounts/:ref/delivery` | dispatch_ops, manager |
