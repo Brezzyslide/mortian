@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { MemoryDocumentStore, SandboxCollections, SandboxMessaging } from '@project/adapters';
+import { brand } from '@project/domain';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { addPeriods, ArrearsService, AssetService, CollectionsService, LendingService, MOTORCYCLE_PLACEHOLDER_TIERS } from '@project/finance';
 import { ContractError, ContractsService } from './service.js';
@@ -115,7 +116,7 @@ describe('signing in order, end to end', () => {
     expect(view.isPlaceholder).toBe(true);
     expect(view.documentText).toContain('₦1,500,000.00');
     // the party is the registered company, not the product name
-    expect(view.documentText).toContain('Between PROJECT_LEGAL_NAME ("the Company")');
+    expect(view.documentText).toContain(`Between ${brand.legalName} ("the Company")`);
     expect(createHash('sha256').update(view.documentText).digest('hex')).toBe(documentSha256);
 
     expect((await signAs(fa.bPhone)).next).toBe('guarantor');

@@ -194,8 +194,9 @@ export function App() {
             Help: {brand.supportPhone} · {brand.supportEmail}
           </div>
           <div>
-            {brand.legalName}, {brand.registeredAddress}
+            {brand.name} by {brand.legalName}
           </div>
+          <div>{brand.registeredAddress}</div>
         </footer>
       )}
       {ready && <TabBar active={TAB_OF[route.name]} go={go} />}

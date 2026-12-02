@@ -54,9 +54,10 @@ export function Landing({ signIn }: { signIn: (next?: string) => void }) {
     <section className="landing">
       <div className="hero">
         <RiderPicture />
-        <div className="label">{brand.serviceArea}</div>
+        <div className="tagline">{brand.tagline}</div>
         <h1>{bike ? 'Own the bike that earns your living.' : 'Work, earn and own, close to home.'}</h1>
         <button onClick={() => signIn()}>Get started</button>
+        <div className="small muted center">{brand.serviceArea}</div>
       </div>
 
       {open && (open.products.length > 0 || open.deliveries) && (
