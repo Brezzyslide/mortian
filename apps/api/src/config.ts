@@ -36,7 +36,7 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
-    AUTH_ISSUER: z.string().default('PROJECT_NAME'),
+    AUTH_ISSUER: z.string().default('ownam'),
     AUTH_JWT_SECRET: keyMaterial(32),
     AUTH_OTP_PEPPER: keyMaterial(32),
     AUTH_FIELD_KEY: aesKey,

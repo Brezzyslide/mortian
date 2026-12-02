@@ -1,5 +1,5 @@
 /**
- * The only place brand strings live. Replace PROJECT_NAME values when a name is chosen.
+ * The only place brand strings live. Placeholders still to fill are marked PROJECT_*.
  * Values can be overridden per environment through BRAND_* variables at build time.
  */
 export interface BrandConfig {
@@ -23,9 +23,10 @@ export interface BrandConfig {
 }
 
 export const brand: BrandConfig = {
-  name: 'PROJECT_NAME',
-  legalName: 'PROJECT_LEGAL_NAME',
-  shortName: 'PROJECT_NAME',
+  name: 'Ownam',
+  // CONFIRM against the CAC certificate (e.g. whether it ends in "Limited"): agreements use it verbatim.
+  legalName: 'Mortian Innovative Consulting',
+  shortName: 'ownam',
   registeredAddress: 'PROJECT_REGISTERED_ADDRESS',
   tagline: 'Earn. Own. Grow.',
   serviceArea: 'Mararaba · Nasarawa · Abuja',

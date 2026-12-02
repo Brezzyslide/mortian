@@ -1,4 +1,6 @@
-# PROJECT_NAME
+# Ownam
+
+Ownam by Mortian Innovative Consulting: asset finance (ride-to-own and more) and deliveries, Mararaba, Nasarawa and Abuja.
 
 Integrated asset finance, dispatch and in-app contract execution platform. Launch zone: Mararaba (Nasarawa) with FCT service zones.
 
