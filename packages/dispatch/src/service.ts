@@ -16,6 +16,8 @@ export const dsp = {
   refund: (jobRef: string) => `dsp:refund_payable:${jobRef}`,
   /** Cash riders hand in at the office, held until finance banks it. */
   officeCash: 'dsp:cash:office',
+  /** Fares for deliveries the company booked (buy and deliver), owed by the company to this book. */
+  companyDeliveries: 'dsp:receivable:company_deliveries',
 };
 
 export class DispatchError extends Error {
@@ -44,7 +46,9 @@ export class DispatchError extends Error {
       | 'nothing_owed'
       | 'amount_too_high'
       | 'link_open'
-      | 'receipt_used',
+      | 'receipt_used'
+      | 'not_buy_and_deliver'
+      | 'already_booked',
     message?: string,
   ) {
     super(message ?? code);
@@ -88,7 +92,7 @@ interface JobRow {
   reference: string;
   customer_id: string;
   status: string;
-  payment_method: 'cash' | 'in_app';
+  payment_method: 'cash' | 'in_app' | 'company';
   rider_id: string | null;
   fare_kobo: string;
   commission_kobo: string;
@@ -616,7 +620,8 @@ export class DispatchService {
       recipient: { name: j.recipient_name, phone: maskPhone(j.recipient_phone) },
       rider: j.rider_ref ? { reference: j.rider_ref, name: j.rider_name, phone: ['accepted', 'picked_up'].includes(j.status) ? j.rider_phone : null } : null,
       // The sender gives the pickup code to the rider; the delivery code goes to the recipient.
-      pickupCode: live && j.status !== 'picked_up' ? this.code(j.id, 'pickup') : null,
+      // For a delivery the company booked, the customer is the recipient: staff hold the pickup code.
+      pickupCode: live && j.status !== 'picked_up' && j.payment_method !== 'company' ? this.code(j.id, 'pickup') : null,
       deliveryCode: live ? this.code(j.id, 'delivery') : null,
       createdAt: j.created_at,
       deliveredAt: j.delivered_at,
@@ -645,11 +650,88 @@ export class DispatchService {
     return Promise.all(rows.map((r) => this.customerView(customerId, r.reference)));
   }
 
+  // ---------------- buy and deliver: deliveries the company books ----------------
+
+  /**
+   * Staff book the delivery of an item bought for a buy-and-deliver account: from the supplier to
+   * the customer, who is the recipient. The company pays the fare; staff hold the pickup code.
+   */
+  async bookCompanyDelivery(
+    staffId: string,
+    accountReference: string,
+    pickup: Point & { address: string },
+    dropoff: Point & { address: string },
+  ) {
+    const fa = (
+      await this.pool.query<{ id: string; status: string; product_code: string; person_id: string; full_name: string | null; phone: string | null; item: string | null }>(
+        `SELECT fa.id, fa.status, fa.product_code, fa.person_id, p.full_name, p.phone, a.make || ' ' || a.model AS item
+           FROM finance_account fa JOIN person p ON p.id = fa.person_id LEFT JOIN asset a ON a.finance_account_id = fa.id
+          WHERE fa.reference = $1`,
+        [accountReference],
+      )
+    ).rows[0];
+    if (!fa) throw new DispatchError('not_found');
+    if (fa.product_code !== 'purchase_and_deliver') throw new DispatchError('not_buy_and_deliver', 'Only buy-and-deliver accounts are delivered this way');
+    if (!['active', 'in_arrears'].includes(fa.status)) throw new DispatchError('invalid_status', 'Book the delivery once the account has started');
+    if (!fa.phone || !fa.full_name) throw new DispatchError('invalid_phone', 'The customer has no name or phone on file');
+    const q = await this.quote(fa.person_id, pickup, dropoff);
+    const id = randomUUID();
+    const job = await inTx(this.pool, async (tx) => {
+      try {
+        const { rows } = await tx.query<{ id: string; reference: string; status: string }>(
+          `INSERT INTO dispatch_job (id, customer_id, quote_id, payment_method, status, fare_kobo, commission_kobo, recipient_name, recipient_phone,
+                                     package_note, pickup_code_hash, delivery_code_hash, created_at, finance_account_id, booked_by)
+           SELECT $1, $2, q.id, 'company', 'searching', q.fare_kobo, q.commission_kobo, $3, $4, $5, $6, $7, $8, $9, $10
+             FROM dispatch_quote q WHERE q.id = $11
+           RETURNING id, reference, status`,
+          [
+            id, fa.person_id, fa.full_name, fa.phone, `${accountReference}: ${fa.item ?? 'item bought for you'}`.slice(0, 300),
+            this.codeHash(this.code(id, 'pickup')), this.codeHash(this.code(id, 'delivery')), this.clock(), fa.id, staffId, q.quoteId,
+          ],
+        );
+        await this.event(tx, id, 'booked', staffId, null, { paymentMethod: 'company', financeAccount: accountReference });
+        await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: 'dispatch.company_delivery_booked', subjectType: 'finance_account', subjectId: accountReference, details: { job: rows[0]!.reference, fareKobo: q.fareKobo } });
+        return rows[0]!;
+      } catch (e) {
+        if ((e as { constraint?: string }).constraint === 'dispatch_job_one_per_account') throw new DispatchError('already_booked', 'This account already has a delivery booked');
+        throw e;
+      }
+    });
+    return this.companyDeliveryFor(accountReference).then((d) => d ?? { reference: job.reference, status: job.status });
+  }
+
+  /** The delivery booked for a buy-and-deliver account, with the pickup code staff hand over. */
+  async companyDeliveryFor(accountReference: string) {
+    const j = (
+      await this.pool.query<{ id: string; reference: string; status: string; fare_kobo: string; pickup_address: string; dropoff_address: string; rider_name: string | null; rider_phone: string | null; created_at: Date; delivered_at: Date | null }>(
+        `SELECT j.id, j.reference, j.status, j.fare_kobo, q.pickup_address, q.dropoff_address, p.full_name AS rider_name, p.phone AS rider_phone, j.created_at, j.delivered_at
+           FROM dispatch_job j JOIN finance_account fa ON fa.id = j.finance_account_id JOIN dispatch_quote q ON q.id = j.quote_id
+           LEFT JOIN person p ON p.id = j.rider_id
+          WHERE fa.reference = $1 ORDER BY (j.status = 'cancelled'), j.created_at DESC LIMIT 1`,
+        [accountReference],
+      )
+    ).rows[0];
+    if (!j) return null;
+    return {
+      reference: j.reference,
+      status: j.status,
+      fareKobo: j.fare_kobo,
+      pickupAddress: j.pickup_address,
+      dropoffAddress: j.dropoff_address,
+      rider: j.rider_name ? { name: j.rider_name, phone: ['accepted', 'picked_up'].includes(j.status) ? j.rider_phone : null } : null,
+      pickupCode: ['searching', 'accepted'].includes(j.status) ? this.code(j.id, 'pickup') : null,
+      createdAt: j.created_at.toISOString(),
+      deliveredAt: j.delivered_at?.toISOString() ?? null,
+    };
+  }
+
   /** The customer cancels before pickup. A paid job's fare becomes a refund owed to them. */
   async cancelByCustomer(customerId: string, reference: string, reason: string) {
     const r = await inTx(this.pool, async (tx) => {
       const job = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE reference = $1 AND customer_id = $2 FOR UPDATE', [reference, customerId])).rows[0];
       if (!job) throw new DispatchError('not_found');
+      // A delivery the company booked is the company's to cancel.
+      if (job.payment_method === 'company') throw new DispatchError('invalid_status', 'This delivery was arranged by us. Call us to change it.');
       return this.cancelTx(tx, job, customerId, reason);
     });
     return this.afterCancel(r);
@@ -929,9 +1011,13 @@ export class DispatchService {
       const fare = BigInt(locked.fare_kobo);
       const commission = BigInt(locked.commission_kobo);
       const lines: LedgerLine[] =
-        locked.payment_method === 'in_app'
+        locked.payment_method === 'in_app' || locked.payment_method === 'company'
           ? [
-              { account: dsp.prepaid(reference), side: 'debit', amount: kobo(fare) },
+              {
+                account: locked.payment_method === 'company' ? dsp.companyDeliveries : dsp.prepaid(reference),
+                side: 'debit',
+                amount: kobo(fare),
+              },
               { account: dsp.rider(riderRef), side: 'credit', amount: kobo(fare - commission) },
               ...(commission > 0n ? [{ account: dsp.commission, side: 'credit' as const, amount: kobo(commission) }] : []),
             ]

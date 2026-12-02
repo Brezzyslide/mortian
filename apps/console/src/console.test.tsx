@@ -786,3 +786,58 @@ describe('office cash', () => {
     expect(screen.queryByRole('button', { name: 'Record deposit' })).toBeNull();
   });
 });
+
+describe('buy and deliver: booking the delivery', () => {
+  function renderAcct(status: string, delivery: unknown) {
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url, init) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'mgr', kind: 'staff', mfa: true, roles: ['manager'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/lending/accounts/FA-000012')
+        return {
+          status: 200,
+          body: {
+            reference: 'FA-000012', status, productCode: 'purchase_and_deliver', credit: '0',
+            customer: { fullName: 'Ada Buyer', phone: '+234 806 *** 0001' },
+            outstanding: { total: '0', principal: '0', interest: '0', penalty: '0', fees: '0' },
+            next: null, missed: { instalments: 0, amount: '0', daysOverdue: 0 }, arrears: null, schedule: [],
+          },
+        };
+      if (url === '/v1/admin/lending/accounts/FA-000012/delivery' && init?.method === 'POST') return { status: 201, body: { delivery } };
+      if (url === '/v1/admin/lending/accounts/FA-000012/delivery') return { status: 200, body: { delivery } };
+      if (url.includes('/guarantors')) return { status: 200, body: { guarantors: [] } };
+      if (url.includes('/contracts/accounts/')) return { status: 200, body: { contracts: [] } };
+      if (url.includes('/notices')) return { status: 200, body: { notices: [] } };
+      if (url.endsWith('/asset')) return { status: 200, body: { asset: null } };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/accounts/FA-000012');
+    render(<App />);
+  }
+
+  it('books from the supplier to the customer with coordinates pasted from Google Maps', async () => {
+    const user = userEvent.setup();
+    renderAcct('active', null);
+    await user.type(await screen.findByLabelText('Pickup (supplier) address'), 'LG shop, Wuse market');
+    await user.type(screen.getByLabelText('Pickup coordinates'), '9.0765, 7.4895');
+    await user.type(screen.getByLabelText("Customer's address"), 'Karu site, plot 12');
+    await user.type(screen.getByLabelText("Customer's coordinates"), 'nonsense');
+    await user.click(screen.getByRole('button', { name: 'Book the delivery' }));
+    expect(await screen.findByText(/Coordinates look like/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Customer's coordinates"));
+    await user.type(screen.getByLabelText("Customer's coordinates"), '9.0167,7.5667');
+    await user.click(screen.getByRole('button', { name: 'Book the delivery' }));
+    await waitFor(() =>
+      expect(bodies['POST /v1/admin/lending/accounts/FA-000012/delivery']).toEqual({
+        pickup: { address: 'LG shop, Wuse market', lat: 9.0765, lng: 7.4895 },
+        dropoff: { address: 'Karu site, plot 12', lat: 9.0167, lng: 7.5667 },
+      }),
+    );
+  });
+
+  it('shows the pickup code staff hand to the rider', async () => {
+    renderAcct('active', { reference: 'DJ-000044', status: 'accepted', fareKobo: '150000', pickupAddress: 'LG shop', dropoffAddress: 'Karu', rider: { name: 'Emeka', phone: '+2348030000009' }, pickupCode: '482913', createdAt: '2026-12-03T09:00:00Z', deliveredAt: null });
+    expect(await screen.findByText('482913')).toBeInTheDocument();
+    expect(screen.getByText(/Emeka, \+2348030000009/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Book the delivery' })).toBeNull();
+  });
+});

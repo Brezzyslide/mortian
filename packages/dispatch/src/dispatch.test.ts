@@ -602,3 +602,55 @@ describe('banking office cash', () => {
     expect(await accountBalance(db.pool, dsp.officeCash)).toBeGreaterThanOrEqual(0n);
   });
 });
+
+describe('buy and deliver: deliveries the company books', () => {
+  async function account(product = 'purchase_and_deliver', status = 'active') {
+    const customer = await person('Buyer');
+    const fa = (await db.pool.query(`INSERT INTO finance_account (person_id, product_code, status) VALUES ($1, $2, $3) RETURNING id, reference`, [customer, product, status])).rows[0];
+    return { customer, ref: fa.reference as string, id: fa.id as string };
+  }
+
+  it('staff book it; the customer is the recipient and cannot cancel; staff give the pickup code; the company pays the fare', async () => {
+    const { customer, ref } = await account();
+    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    expect(d).toMatchObject({ status: 'searching', pickupCode: expect.stringMatching(/^\d{6}$/) });
+    await expect(svc.bookCompanyDelivery(staff, ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'already_booked' });
+
+    // the customer sees it among their parcels: delivery code yes, pickup code no
+    const mine = await svc.customerView(customer, d.reference);
+    expect(mine).toMatchObject({ paymentMethod: 'company', pickupCode: null, deliveryCode: expect.stringMatching(/^\d{6}$/) });
+    await expect(svc.cancelByCustomer(customer, d.reference, 'changed my mind')).rejects.toMatchObject({ code: 'invalid_status' });
+
+    // no cash changes hands: the company pays the fare
+    const rider = await activeRider();
+    await svc.accept(rider, d.reference);
+    const staffView = await svc.companyDeliveryFor(ref);
+    await svc.pickup(rider, d.reference, staffView!.pickupCode!, MARARABA);
+    const done = await svc.deliver(rider, d.reference, mine.deliveryCode!, KARU);
+    expect(done.collectCashKobo).toBe('0');
+
+    const fare = BigInt(d.fareKobo);
+    const riderRef = (await svc.rider(rider)).reference;
+    expect(await accountBalance(db.pool, dsp.companyDeliveries)).toBeGreaterThanOrEqual(fare);
+    expect(await accountBalance(db.pool, dsp.rider(riderRef))).toBe(-(fare - fare / 5n)); // credit: we owe the rider
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+    expect((await svc.companyDeliveryFor(ref))!.pickupCode).toBeNull();
+  });
+
+  it('only for buy-and-deliver accounts that have started', async () => {
+    const bike = await account('motorcycle_ride_to_own');
+    await expect(svc.bookCompanyDelivery(staff, bike.ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'not_buy_and_deliver' });
+    const early = await account('purchase_and_deliver', 'contracted');
+    await expect(svc.bookCompanyDelivery(staff, early.ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'invalid_status' });
+    await expect(svc.bookCompanyDelivery(staff, 'FA-999999', MARARABA, KARU)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('staff can cancel it and book again; nothing is posted for a cancelled company job', async () => {
+    const { ref } = await account();
+    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    await svc.cancelByStaff(d.reference, staff, 'supplier out of stock');
+    const again = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    expect(again.reference).not.toBe(d.reference);
+    expect((await svc.companyDeliveryFor(ref))!.reference).toBe(again.reference);
+  });
+});
