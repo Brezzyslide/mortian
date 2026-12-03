@@ -235,6 +235,22 @@ describe('a rider paying back commission owed from cash jobs, over HTTP', () => 
     const after = (await http.get('/v1/admin/dispatch/office-cash').set(bearer('fin')).expect(200)).body;
     expect(after).toMatchObject({ heldKobo: '0', unconfirmed: { count: 0, totalKobo: '0' } });
   });
+
+  it('finance counts the cash; a difference waits for a manager who did not count', async () => {
+    const match = await http.post('/v1/admin/dispatch/office-cash/counts').set(bearer('fin')).send({ countedKobo: '0' }).expect(201);
+    expect(match.body.status).toBe('matched');
+    await http.post('/v1/admin/dispatch/office-cash/counts').set(bearer('mgr')).send({ countedKobo: '0' }).expect(403);
+    const noReason = await http.post('/v1/admin/dispatch/office-cash/counts').set(bearer('fin')).send({ countedKobo: '10000' }).expect(400);
+    expect(noReason.body.error).toBe('invalid_input');
+    const over = await http.post('/v1/admin/dispatch/office-cash/counts').set(bearer('fin')).send({ countedKobo: '10000', reason: 'Found ₦100 under the till' }).expect(201);
+    expect(over.body).toMatchObject({ status: 'pending', differenceKobo: '10000' });
+    await http.post(`/v1/admin/dispatch/office-cash/counts/${over.body.reference}/decision`).set(bearer('fin')).send({ decision: 'approved' }).expect(403);
+    const ok = await http.post(`/v1/admin/dispatch/office-cash/counts/${over.body.reference}/decision`).set(bearer('mgr')).send({ decision: 'approved' }).expect(200);
+    expect(ok.body.status).toBe('approved');
+    const s = (await http.get('/v1/admin/dispatch/office-cash').set(bearer('fin')).expect(200)).body;
+    expect(s.heldKobo).toBe('10000');
+    expect(s.counts[0]).toMatchObject({ reference: over.body.reference, status: 'approved' });
+  });
 });
 
 describe('refunds over HTTP', () => {

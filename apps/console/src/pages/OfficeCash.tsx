@@ -17,8 +17,23 @@ interface Deposit {
   confirmedByName: string | null;
   confirmedAt: string | null;
 }
+interface Count {
+  reference: string;
+  countedKobo: string;
+  bookKobo: string;
+  differenceKobo: string;
+  reason: string | null;
+  status: 'matched' | 'pending' | 'approved' | 'rejected';
+  countedBy: string;
+  countedByName: string | null;
+  createdAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
 interface Summary {
   heldKobo: string;
+  counts: Count[];
   unconfirmed: { count: number; totalKobo: string };
   receipts: { reference: string; receiptNumber: string; amountKobo: string; paidAt: string; riderReference: string; recordedByName: string | null }[];
   deposits: Deposit[];
@@ -33,6 +48,13 @@ export function OfficeCash() {
   const [form, setForm] = useState({ amount: '', depositSlip: '', bankName: '', bankedOn: lagosToday() });
   const record = useAction();
   const confirm = useAction();
+  const [count, setCount] = useState({ amount: '', reason: '' });
+  const counting = useAction();
+  const deciding = useAction();
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const counted = count.amount.trim() ? (() => { try { return BigInt(toKobo(count.amount)); } catch { return null; } })() : null;
+  const diff = data && counted !== null ? counted - BigInt(data.heldKobo) : null;
+  const open = data?.counts.find((c) => c.status === 'pending');
 
   return (
     <Page title="Office cash">
@@ -91,6 +113,109 @@ export function OfficeCash() {
               <button disabled={record.busy}>Record deposit</button>
               <ErrorBox error={record.error} />
             </form>
+          )}
+
+          <h2>Cash counts</h2>
+          {can('finance') && !open && (
+            <form
+              className="panel"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const ok = await counting.run(() =>
+                  api('/admin/dispatch/office-cash/counts', { body: { countedKobo: toKobo(count.amount), reason: count.reason.trim() || null } }),
+                );
+                if (ok) (setCount({ amount: '', reason: '' }), reload());
+              }}
+            >
+              <h3 style={{ marginTop: 0 }}>Count the cash</h3>
+              <p className="muted">Count the notes in the office and enter the total. Do not look at the figure above first.</p>
+              <div className="row">
+                <label>
+                  Counted (₦)
+                  <input value={count.amount} onChange={(e) => setCount({ ...count, amount: e.target.value })} required inputMode="decimal" />
+                </label>
+                {diff !== null && diff !== 0n && (
+                  <label style={{ flex: 1 }}>
+                    Why it differs ({diff < 0n ? `${naira((-diff).toString())} short` : `${naira(diff.toString())} over`})
+                    <input value={count.reason} onChange={(e) => setCount({ ...count, reason: e.target.value })} required minLength={5} maxLength={500} />
+                  </label>
+                )}
+              </div>
+              <button disabled={counting.busy}>Record count</button>
+              <ErrorBox error={counting.error} />
+            </form>
+          )}
+          {open && <p className="muted">Count {open.reference} has a difference and is waiting for a manager. Record the next count after it is decided.</p>}
+          <ErrorBox error={deciding.error} />
+          {data.counts.length === 0 && <p className="muted">No counts yet.</p>}
+          {data.counts.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Count</th>
+                  <th className="num">Counted</th>
+                  <th className="num">Books</th>
+                  <th className="num">Difference</th>
+                  <th>Counted by</th>
+                  <th>Outcome</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.counts.map((c) => {
+                  const d = BigInt(c.differenceKobo);
+                  return (
+                    <tr key={c.reference}>
+                      <td>
+                        {c.reference}
+                        {c.reason && <div className="muted">{c.reason}</div>}
+                      </td>
+                      <td className="num">{naira(c.countedKobo)}</td>
+                      <td className="num">{naira(c.bookKobo)}</td>
+                      <td className="num">{d === 0n ? '—' : d < 0n ? `${naira((-d).toString())} short` : `${naira(d.toString())} over`}</td>
+                      <td>
+                        {c.countedByName ?? '—'} · {dateTime(c.createdAt)}
+                      </td>
+                      <td>
+                        {c.status === 'matched' && 'Matched'}
+                        {(c.status === 'approved' || c.status === 'rejected') &&
+                          `${c.status === 'approved' ? 'Approved, posted' : 'Rejected, recount'} by ${c.decidedByName ?? '—'}${c.decisionNote ? `: ${c.decisionNote}` : ''}`}
+                        {c.status === 'pending' &&
+                          (can('manager') && c.countedBy !== claims?.sub ? (
+                            <div className="row" style={{ gap: 8 }}>
+                              <input
+                                aria-label={`Note for ${c.reference}`}
+                                placeholder="Note (needed to reject)"
+                                value={notes[c.reference] ?? ''}
+                                onChange={(e) => setNotes({ ...notes, [c.reference]: e.target.value })}
+                              />
+                              {(['approved', 'rejected'] as const).map((decision) => (
+                                <button
+                                  key={decision}
+                                  className="link"
+                                  disabled={deciding.busy}
+                                  onClick={() =>
+                                    void deciding
+                                      .run(() =>
+                                        api(`/admin/dispatch/office-cash/counts/${c.reference}/decision`, {
+                                          body: { decision, note: notes[c.reference]?.trim() || null },
+                                        }),
+                                      )
+                                      .then((ok) => ok && reload())
+                                  }
+                                >
+                                  {decision === 'approved' ? 'Approve and post' : 'Reject, recount'}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="muted">Waiting for a manager</span>
+                          ))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
 
           <h2>Deposits</h2>

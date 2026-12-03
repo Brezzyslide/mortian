@@ -745,11 +745,13 @@ describe('office cash', () => {
     reference: 'OD-000001', amountKobo: '400000', depositSlip: 'SLIP-77', bankName: 'Sandbox Bank', bankedOn: '2026-12-01',
     recordedBy: 'fin-1', recordedByName: 'Funmi Finance', createdAt: '2026-12-01T10:00:00Z', confirmedBy: null, confirmedByName: null, confirmedAt: null,
   };
-  function renderOffice(sub: string, roles: string[]) {
+  function renderOffice(sub: string, roles: string[], counts: unknown[] = []) {
     sessionStorage.setItem('console.refresh', 'r');
     handler = (url) => {
       if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub, kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } };
       if (url === '/v1/admin/dispatch/office-cash/deposits') return { status: 201, body: DEP };
+      if (url === '/v1/admin/dispatch/office-cash/counts') return { status: 201, body: COUNT };
+      if (url.endsWith('/decision')) return { status: 200, body: { ...COUNT, status: 'approved' } };
       if (url.endsWith('/confirm')) return { status: 200, body: { ...DEP, confirmedAt: '2026-12-02T09:00:00Z' } };
       if (url === '/v1/admin/dispatch/office-cash')
         return {
@@ -758,6 +760,7 @@ describe('office cash', () => {
             heldKobo: '400000', unconfirmed: { count: 1, totalKobo: '400000' },
             receipts: [{ reference: 'RS-000003', receiptNumber: 'RCPT-77', amountKobo: '400000', paidAt: '2026-12-01T09:00:00Z', riderReference: 'RD-000004', recordedByName: 'Funmi Finance' }],
             deposits: [DEP],
+            counts,
           },
         };
       return { status: 200, body: {} };
@@ -776,6 +779,43 @@ describe('office cash', () => {
     await user.type(screen.getByLabelText('Bank'), 'Sandbox Bank');
     await user.click(screen.getByRole('button', { name: 'Record deposit' }));
     await waitFor(() => expect(bodies['POST /v1/admin/dispatch/office-cash/deposits']).toMatchObject({ amountKobo: '400000', depositSlip: 'SLIP-78', bankName: 'Sandbox Bank' }));
+  });
+
+  const COUNT = {
+    reference: 'OC-000002', countedKobo: '350000', bookKobo: '400000', differenceKobo: '-50000', reason: 'One ₦500 note missing', status: 'pending',
+    countedBy: 'fin-1', countedByName: 'Funmi Finance', createdAt: '2026-12-02T10:00:00Z', decidedByName: null, decidedAt: null, decisionNote: null,
+  };
+
+  it('finance counts the cash: a difference needs a reason, sent in kobo', async () => {
+    const user = userEvent.setup();
+    renderOffice('fin-1', ['finance']);
+    await user.type(await screen.findByLabelText('Counted (₦)'), '3,500');
+    const reason = await screen.findByLabelText(/Why it differs \(₦500(\.00)? short\)/);
+    await user.type(reason, 'One ₦500 note missing');
+    await user.click(screen.getByRole('button', { name: 'Record count' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/office-cash/counts']).toEqual({ countedKobo: '350000', reason: 'One ₦500 note missing' }));
+  });
+
+  it('a matching count needs no reason; an open count blocks the next one', async () => {
+    const user = userEvent.setup();
+    renderOffice('fin-1', ['finance']);
+    await user.type(await screen.findByLabelText('Counted (₦)'), '4000');
+    expect(screen.queryByLabelText(/Why it differs/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Record count' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/office-cash/counts']).toEqual({ countedKobo: '400000', reason: null }));
+    cleanup();
+    renderOffice('fin-1', ['finance'], [COUNT]);
+    expect(await screen.findByText(/OC-000002 has a difference and is waiting/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record count' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve and post' })).toBeNull();
+  });
+
+  it('a manager who did not count approves the difference', async () => {
+    const user = userEvent.setup();
+    renderOffice('mgr-1', ['manager'], [COUNT]);
+    await user.type(await screen.findByLabelText('Note for OC-000002'), 'Checked CCTV');
+    await user.click(screen.getByRole('button', { name: 'Approve and post' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/office-cash/counts/OC-000002/decision']).toEqual({ decision: 'approved', note: 'Checked CCTV' }));
   });
 
   it('a manager who did not record the deposit confirms it', async () => {
