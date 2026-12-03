@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ownam</string>
+    <string name="title_activity_main">Ownam</string>
+    <string name="package_name">com.mortian.ownam</string>
+    <string name="custom_url_scheme">com.mortian.ownam</string>
+    <!-- Shown when the rider long-presses the "you are online" notification. -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Online for delivery jobs</string>
+</resources>

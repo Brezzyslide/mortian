@@ -11,7 +11,7 @@ Integrated asset finance, dispatch and in-app contract execution platform. Launc
 ```
 apps/
   api/        NestJS API (modular monolith) + worker entrypoint
-  rider/      Expo rider app (Android first) — Phase 2
+  mobile/     Android and iOS apps: the customer/rider app (apps/web) in a Capacitor shell
   web/        customer app (React + Vite), served at /app/
   console/    staff console (React + Vite), served at /console/
   sign/       signer / guarantor web flow (React + Vite), served at /sign/
