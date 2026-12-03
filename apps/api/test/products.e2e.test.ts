@@ -95,6 +95,22 @@ const CASES = [
   { product: 'school_fee_financing', priceKobo: '35000000', asset: null },
 ] as const;
 
+describe('the phone apps', () => {
+  it('may call the API cross-origin, without credentials; other sites may not', async () => {
+    for (const origin of ['https://localhost', 'capacitor://localhost']) {
+      const pre = await http.options('/v1/products').set('Origin', origin).set('Access-Control-Request-Method', 'POST').set('Access-Control-Request-Headers', 'authorization,content-type');
+      expect(pre.status).toBe(204);
+      expect(pre.headers['access-control-allow-origin']).toBe(origin);
+      expect(pre.headers['access-control-allow-credentials']).toBeUndefined();
+      expect(pre.headers['access-control-allow-headers']).toBe('authorization,content-type');
+    }
+    const got = await http.get('/v1/products').set('Origin', 'https://localhost').expect(200);
+    expect(got.headers['access-control-allow-origin']).toBe('https://localhost');
+    const evil = await http.get('/v1/products').set('Origin', 'https://evil.example').expect(200);
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+  });
+});
+
 describe('switching a product live', () => {
   it('is refused without pricing tiers, then without an approved agreement', async () => {
     const noTiers = await http.post('/v1/admin/lending/products/phone_financing/live').set(as('root')).send({ live: true }).expect(409);

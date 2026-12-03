@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, NoticeError, api } from './api';
 import { DeliveriesBlock } from './Deliveries';
+import { isNativeApp, nativeLocation } from './platform';
 import { ErrorBox, Figure, naira, useAction } from './ui';
 
 // ---------------- data ----------------
@@ -102,7 +103,7 @@ function position(): Promise<{ lat: number; lng: number }> {
     if (!navigator.geolocation) return fail(new NoticeError('This phone cannot share its location, so it cannot take jobs.'));
     navigator.geolocation.getCurrentPosition(
       (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      (err) => fail(new NoticeError(err.code === err.PERMISSION_DENIED ? 'Location is blocked for this site. Allow it in your browser settings to take jobs.' : 'Could not find your location. Move to open sky and try again.')),
+      (err) => fail(new NoticeError(err.code === err.PERMISSION_DENIED ? isNativeApp() ? 'Location is off for this app. Allow it in your phone settings to take jobs.' : 'Location is blocked for this site. Allow it in your browser settings to take jobs.' : 'Could not find your location. Move to open sky and try again.')),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
     );
   });
@@ -163,7 +164,25 @@ function RiderWork({ rider, reload }: { rider: Rider; reload: () => void }) {
   }, [rider.online]);
   useEffect(load, [load]);
   useInterval(load, 15000, rider.online);
-  useInterval(() => void position().then((p) => api('/rider/location', { body: p })).catch(() => undefined), 30000, rider.online);
+  // In the browser the page reports every 30 s while open. In the phone app the native layer
+  // reports instead, also with the screen locked, for as long as the rider is online.
+  const native = nativeLocation();
+  useInterval(() => void position().then((p) => api('/rider/location', { body: p })).catch(() => undefined), 30000, rider.online && !native);
+  const [trackingProblem, setTrackingProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (!native) return;
+    void native.then((m) =>
+      rider.online
+        ? m.startTracking((p) =>
+            setTrackingProblem(
+              p === 'not_authorized'
+                ? 'Location is off for this app, so jobs cannot find you. Allow it "all the time" or "while using" in your phone settings.'
+                : 'Your location could not be shared. Jobs may not find you.',
+            ),
+          )
+        : (setTrackingProblem(null), m.stopTracking()),
+    );
+  }, [native, rider.online]);
 
   const setOnline = (online: boolean) =>
     a.run(async () => {
@@ -174,6 +193,11 @@ function RiderWork({ rider, reload }: { rider: Rider; reload: () => void }) {
 
   return (
     <>
+      {trackingProblem && rider.online && (
+        <div className="notice" role="alert">
+          {trackingProblem}
+        </div>
+      )}
       <div className="panel">
         <div className="row">
           <div>

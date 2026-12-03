@@ -39,6 +39,12 @@ describe('loadConfig', () => {
     ).toThrow(/DB_SSL_CA_FILE/);
   });
 
+  it('takes the phone apps\' origins as scheme://host only', () => {
+    expect(loadConfig({ ...keys, DATABASE_URL: 'postgres://x' }).NATIVE_APP_ORIGINS).toEqual(['https://localhost', 'capacitor://localhost']);
+    expect(() => loadConfig({ ...keys, DATABASE_URL: 'postgres://x', NATIVE_APP_ORIGINS: '*' })).toThrow(/NATIVE_APP_ORIGINS/);
+    expect(() => loadConfig({ ...keys, DATABASE_URL: 'postgres://x', NATIVE_APP_ORIGINS: 'http://localhost:8080' })).toThrow(/NATIVE_APP_ORIGINS/);
+  });
+
   it('requires some way to reach the database', () => {
     expect(() => loadConfig({ ...keys })).toThrow(/DATABASE_URL/);
   });

@@ -3,6 +3,8 @@
  * phone (localStorage) so customers stay signed in; it rotates on every use and the server
  * revokes the whole session if an old one is replayed.
  */
+import { API_ORIGIN } from './platform';
+
 const REFRESH_KEY = 'app.refresh';
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
@@ -36,12 +38,18 @@ export function setSession(t: { accessToken: string; refreshToken: string } | nu
 
 export const hasStoredSession = () => storedRefresh() !== null;
 
+/** The access token, refreshed first if there is none (for requests made outside api(), e.g. native HTTP). */
+export async function currentAccessToken(): Promise<string | null> {
+  if (!accessToken && hasStoredSession()) await refresh();
+  return accessToken;
+}
+
 async function doRefresh(): Promise<boolean> {
   // Several tabs share one refresh token: take a cross-tab lock and read the newest token inside it.
   const run = async () => {
     const token = storedRefresh();
     if (!token) return false;
-    const r = await fetch('/v1/auth/refresh', {
+    const r = await fetch(`${API_ORIGIN}/v1/auth/refresh`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ refreshToken: token }),
@@ -63,7 +71,7 @@ export function refresh(): Promise<boolean> {
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}, retried = false): Promise<T> {
   if (!accessToken && !retried && hasStoredSession()) await refresh();
-  const r = await fetch(`/v1${path}`, {
+  const r = await fetch(`${API_ORIGIN}/v1${path}`, {
     method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
     headers: {
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -81,7 +89,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 /** Sends a file as the raw request body (the API reads the type from the bytes). */
 export async function uploadFile<T>(path: string, file: Blob, retried = false): Promise<T> {
   if (!accessToken && !retried && hasStoredSession()) await refresh();
-  const r = await fetch(`/v1${path}`, {
+  const r = await fetch(`${API_ORIGIN}/v1${path}`, {
     method: 'POST',
     headers: { 'content-type': file.type || 'application/octet-stream', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
     body: file,
@@ -95,7 +103,7 @@ export async function uploadFile<T>(path: string, file: Blob, retried = false): 
 export async function logout(): Promise<void> {
   const token = storedRefresh();
   setSession(null);
-  if (token) await fetch('/v1/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: token }) }).catch(() => undefined);
+  if (token) await fetch(`${API_ORIGIN}/v1/auth/logout`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: token }) }).catch(() => undefined);
 }
 
 const MESSAGES: Record<string, string> = {

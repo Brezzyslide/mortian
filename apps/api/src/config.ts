@@ -36,6 +36,15 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    /**
+     * Origins of the phone apps' web views (Android: https://localhost, iOS: capacitor://localhost).
+     * The API answers them cross-origin; it uses bearer tokens, never cookies, so no credentials are allowed.
+     */
+    NATIVE_APP_ORIGINS: z
+      .string()
+      .default('https://localhost,capacitor://localhost')
+      .transform((v) => v.split(',').map((o) => o.trim()).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^(https|capacitor):\/\/[a-z0-9.-]+$/, 'scheme://host, no path or port'))),
     AUTH_ISSUER: z.string().default('ownam'),
     AUTH_JWT_SECRET: keyMaterial(32),
     AUTH_OTP_PEPPER: keyMaterial(32),

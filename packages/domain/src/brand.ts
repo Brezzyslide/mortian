@@ -20,6 +20,11 @@ export interface BrandConfig {
   readonly supportPhone: string;
   readonly supportEmail: string;
   readonly primaryColor: string;
+  /**
+   * The phone apps' identifier (Android applicationId, iOS bundle ID). PERMANENT once the app is
+   * published: Google Play and the App Store never let it change. Confirm before the first upload.
+   */
+  readonly appId: string;
 }
 
 export const brand: BrandConfig = {
@@ -33,4 +38,6 @@ export const brand: BrandConfig = {
   supportPhone: '+234 000 000 0000',
   supportEmail: 'support@example.com',
   primaryColor: '#1F4E79',
+  // CONFIRM before the first store upload (see appId above).
+  appId: 'com.mortian.ownam',
 };
