@@ -1,7 +1,7 @@
 import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, Get, HttpCode, HttpStatus, Inject, Param, Post } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { OfficeCashError, OfficeCashService } from '@project/dispatch';
+import { OfficeCashCountService, OfficeCashError, OfficeCashService } from '@project/dispatch';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
@@ -13,6 +13,8 @@ const STATUS: Record<OfficeCashError['code'], number> = {
   not_found: HttpStatus.NOT_FOUND,
   already_confirmed: HttpStatus.CONFLICT,
   same_person: HttpStatus.FORBIDDEN,
+  count_open: HttpStatus.CONFLICT,
+  not_pending: HttpStatus.CONFLICT,
 };
 
 @Catch(OfficeCashError)
@@ -32,12 +34,33 @@ const Deposit = z.object({
 /** Banking the cash riders hand in at the office. */
 @Controller('admin/dispatch/office-cash')
 export class OfficeCashController {
-  constructor(@Inject(OfficeCashService) private readonly office: OfficeCashService) {}
+  constructor(
+    @Inject(OfficeCashService) private readonly office: OfficeCashService,
+    @Inject(OfficeCashCountService) private readonly countsSvc: OfficeCashCountService,
+  ) {}
 
   @StaffRoles('finance', 'manager')
   @Get()
   async summary() {
-    return this.office.summary();
+    return { ...(await this.office.summary()), counts: await this.countsSvc.counts() };
+  }
+
+  /** Finance records a physical count of the cash. */
+  @StaffRoles('finance')
+  @Post('counts')
+  @HttpCode(201)
+  async count(@Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(z.object({ countedKobo: z.string().regex(/^\d{1,18}$/).transform(BigInt), reason: z.string().max(500).nullish() }), body);
+    return this.countsSvc.record(auth.sub, b.countedKobo, b.reason ?? null);
+  }
+
+  /** A manager who did not count approves (posts the difference) or rejects (recount). */
+  @StaffRoles('manager')
+  @Post('counts/:reference/decision')
+  @HttpCode(200)
+  async decide(@Param('reference') reference: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().max(500).nullish() }), body);
+    return this.countsSvc.decide(auth.sub, parseBody(z.string().regex(/^OC-\d{6,}$/), reference), b.decision, b.note ?? null);
   }
 
   @StaffRoles('finance')

@@ -4,7 +4,7 @@ import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapt
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { accountBalance, bookNet } from '@project/ledger';
 import { DispatchService, dsp, fareFor, PLACEHOLDER_PRICING, QUOTE_TTL_MS } from './service.js';
-import { OFFICE_DEPOSITS, OfficeCashService } from './office-cash.js';
+import { CASH_OVERAGE, CASH_SHORTAGE, OFFICE_DEPOSITS, OfficeCashCountService, OfficeCashService } from './office-cash.js';
 
 let db: TestDatabase;
 let now = new Date('2026-12-01T09:00:00Z');
@@ -600,5 +600,51 @@ describe('banking office cash', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(results.filter((r) => r.status === 'rejected').map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['more_than_held']);
     expect(await accountBalance(db.pool, dsp.officeCash)).toBeGreaterThanOrEqual(0n);
+  });
+});
+
+describe('counting the office cash', () => {
+  it('a match closes at once; a shortage needs a reason and another manager, and is posted on approval', async () => {
+    const counts = new OfficeCashCountService(db.pool, clock);
+    const manager = await person('Manager');
+    const held = await accountBalance(db.pool, dsp.officeCash);
+
+    const ok = await counts.record(staff, held, null);
+    expect(ok).toMatchObject({ status: 'matched', differenceKobo: '0' });
+
+    await expect(counts.record(staff, held - 50_000n, null)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(counts.record(staff, -1n, 'negative count')).rejects.toMatchObject({ code: 'invalid_input' });
+    const short = await counts.record(staff, held - 50_000n, 'One ₦500 note missing from the bag');
+    expect(short).toMatchObject({ status: 'pending', differenceKobo: '-50000', bookKobo: held.toString() });
+    // one open count at a time
+    await expect(counts.record(staff, held - 10_000n, 'second count meanwhile')).rejects.toMatchObject({ code: 'count_open' });
+
+    await expect(counts.decide(staff, short.reference, 'approved', null)).rejects.toMatchObject({ code: 'same_person' });
+    await expect(counts.decide(manager, short.reference, 'rejected', '  ')).rejects.toMatchObject({ code: 'invalid_input' });
+    const shortageBefore = await accountBalance(db.pool, CASH_SHORTAGE);
+    const approved = await counts.decide(manager, short.reference, 'approved', 'Checked the CCTV');
+    expect(approved.status).toBe('approved');
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBe(held - 50_000n);
+    expect((await accountBalance(db.pool, CASH_SHORTAGE)) - shortageBefore).toBe(50_000n);
+    await expect(counts.decide(manager, short.reference, 'approved', null)).rejects.toMatchObject({ code: 'not_pending' });
+    await expect(db.pool.query(`UPDATE office_cash_count SET counted_kobo = 0 WHERE reference = $1`, [short.reference])).rejects.toThrow(/final/);
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
+
+  it('an overage is posted as income; a rejected count posts nothing and frees the next count', async () => {
+    const counts = new OfficeCashCountService(db.pool, clock);
+    const manager = await person('Manager 2');
+    const held = await accountBalance(db.pool, dsp.officeCash);
+    const over = await counts.record(staff, held + 20_000n, 'Extra ₦200 found in the drawer');
+    const rejected = await counts.decide(manager, over.reference, 'rejected', 'Recount with a witness');
+    expect(rejected).toMatchObject({ status: 'rejected', decisionNote: 'Recount with a witness' });
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBe(held);
+
+    const again = await counts.record(staff, held + 20_000n, 'Recounted with a witness: ₦200 extra');
+    const overageBefore = await accountBalance(db.pool, CASH_OVERAGE);
+    await counts.decide(manager, again.reference, 'approved', null);
+    expect(await accountBalance(db.pool, dsp.officeCash)).toBe(held + 20_000n);
+    expect(overageBefore - (await accountBalance(db.pool, CASH_OVERAGE))).toBe(20_000n); // income: a credit balance
+    expect((await counts.counts()).map((c) => c.status).slice(0, 2)).toEqual(['approved', 'rejected']);
   });
 });
