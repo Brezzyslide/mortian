@@ -1,5 +1,5 @@
-import type { Collections, VirtualAccount } from '@project/adapters';
-import { kobo, type Kobo } from '@project/domain';
+import type { Collections, Messaging, VirtualAccount } from '@project/adapters';
+import { formatNaira, kobo, type Kobo } from '@project/domain';
 import { recordAudit, type PoolLike } from '@project/identity';
 import { accountBalance, postEntry, type EntryDraft } from '@project/ledger';
 
@@ -54,6 +54,8 @@ export class CollectionsService {
   constructor(
     private readonly pool: PoolLike,
     private readonly collections: Collections,
+    /** Optional: tells the customer by push that their payment arrived. Best effort. */
+    private readonly messaging?: Messaging,
   ) {}
 
   private get provider(): string {
@@ -183,6 +185,14 @@ export class CollectionsService {
         WHERE id = $1`,
       [eventId, entryId, fa.id, problem],
     );
+    if (!problem && this.messaging) {
+      const owner = (await this.pool.query<{ person_id: string }>('SELECT person_id FROM finance_account WHERE id = $1', [fa.id])).rows[0];
+      if (owner) {
+        void this.messaging
+          .send('push', owner.person_id, 'push_payment_received', { amount: formatNaira(p.amount), reference: fa.reference })
+          .catch(() => undefined);
+      }
+    }
     return { outcome: 'posted', eventId, entryId, financeAccountId: fa.id, financeAccountReference: fa.reference, problem };
   }
 

@@ -13,7 +13,7 @@
 | Home | Each account: product, status in plain words, missed payments and days overdue, next payment, amount left. Then what we offer: live products (opening Apply with that product chosen), Send a parcel and Earn as a rider when deliveries are live (not shown to people who already ride). |
 | Trips | Active riders: an Online switch (sends the phone's position; refused without location), the current job (directions, call the sender before pickup and the recipient after, cash to collect, pickup and delivery codes checked against the phone's position), and jobs nearby with Accept (polled every 15 s, position sent every 30 s, only while the app is visible). Everyone: their parcels and Send a parcel, once deliveries are live. |
 | Earnings | Riders: available to withdraw, weekly payout day, Withdraw now with the fee (only with a ready bank account), commission owed from cash jobs and the limit that pauses cash jobs, earned today and this week (Lagos days, delivered jobs), loan share for riders with a ride-to-own account, recent activity. Pending riders: what is being checked and a link to upload a licence. Others: apply to ride (own bike or a financed bike by `FA-` reference), only once deliveries are live. |
-| Profile | Name and phone; rider number, status and bike; payout bank account (add or change, name-check status); ID documents (upload, status, reason if not accepted); help contacts; sign out. |
+| Profile | Notifications on/off for this phone (iPhone: only after Add to Home Screen); name and phone; rider number, status and bike; payout bank account (add or change, name-check status); ID documents (upload, status, reason if not accepted); help contacts; sign out. |
 | Apply | Live products only. One tap sends the application; staff set price and terms after review. |
 | Account | Status and what it means; once approved, the terms in plain amounts (price, deposit, financed, repayments, interest, total cost) and, before handover, deposit paid and left to pay; the unit they hold (description, chassis/IMEI, plate); at-risk panel (amount to catch up or reactivate, penalty included, deadline, steps); repayment account with copy button; amount left, next payment, % paid; payment schedule; withdraw while under review. |
 
@@ -56,3 +56,11 @@ Approval does not yet require an accepted ID document; the console warns the und
 
 ## Not yet built
 - Offline support and install-to-home-screen (PWA manifest and service worker).
+
+## Install and notifications
+
+- `public/manifest.webmanifest` is generated from `brand.ts` at build time (vite plugin), with icons in `public/`. Phones can add the app to the Home Screen as an app.
+- `public/sw.js` only shows notifications and opens the right page when tapped. It caches nothing, so nobody is stuck on an old version.
+- Turning notifications on asks the browser's permission only after the tap, subscribes with the server's VAPID public key (`GET /v1/push/key`) and registers the device (`POST /v1/me/push/subscriptions`). Turning off deletes it. A device signing in as someone else moves to them.
+- The CSP allows `worker-src 'self'` for the worker.
+- On AWS, push stays recorded-only until `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` are provided (the private key as a secret).

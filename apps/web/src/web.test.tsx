@@ -814,3 +814,62 @@ describe('home when the offers cannot load', () => {
     expect(screen.queryByText(/Nothing new is open/)).toBeNull();
   });
 });
+
+describe('notifications', () => {
+  it('turns on: asks permission after the tap, subscribes with the server key, and registers the device', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    const subJson = { endpoint: 'https://push.example.net/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } };
+    let subscribed: unknown = null;
+    const pushManager = {
+      getSubscription: async () => subscribed,
+      subscribe: async (opts: { applicationServerKey: Uint8Array }) => {
+        expect(opts.applicationServerKey).toBeInstanceOf(Uint8Array);
+        subscribed = { endpoint: subJson.endpoint, toJSON: () => subJson, unsubscribe: async () => true };
+        return subscribed;
+      },
+    };
+    const reg = { pushManager };
+    vi.stubGlobal('navigator', { ...navigator, serviceWorker: { getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg) } });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    const requestPermission = vi.fn(async () => 'granted');
+    vi.stubGlobal('Notification', Object.assign(function Notification() {}, { permission: 'default', requestPermission }));
+    handler = (path) =>
+      path === '/me'
+        ? { status: 200, body: ME }
+        : path === '/me/rider'
+          ? { status: 404, body: {} }
+          : path === '/me/documents'
+            ? { status: 200, body: { documents: [] } }
+            : path === '/push/key'
+              ? { status: 200, body: { publicKey: 'B' + 'A'.repeat(86) } }
+              : path === '/me/push/subscriptions'
+                ? { status: 204 }
+                : undefined;
+    window.history.pushState({}, '', '/app/profile');
+    render(<App />);
+    const on = await screen.findByRole('button', { name: 'Turn on notifications' });
+    expect(requestPermission).not.toHaveBeenCalled();
+    await user.click(on);
+    await waitFor(() => expect(calls.find((c) => c.path === '/me/push/subscriptions')?.body).toEqual(subJson));
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('On for this phone.')).toBeInTheDocument();
+  });
+
+  it('says so when the server has no push key yet, without asking permission', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    const reg = { pushManager: { getSubscription: async () => null } };
+    vi.stubGlobal('navigator', { ...navigator, serviceWorker: { getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg) } });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    const requestPermission = vi.fn(async () => 'granted');
+    vi.stubGlobal('Notification', Object.assign(function Notification() {}, { permission: 'default', requestPermission }));
+    handler = (path) =>
+      path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 404, body: {} } : path === '/me/documents' ? { status: 200, body: { documents: [] } } : path === '/push/key' ? { status: 200, body: { publicKey: null } } : undefined;
+    window.history.pushState({}, '', '/app/profile');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Turn on notifications' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Notifications are not switched on yet');
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+});

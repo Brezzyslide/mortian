@@ -1,5 +1,8 @@
 import { brand } from '@project/domain';
+import { useEffect, useState } from 'react';
 import { Documents } from './Documents';
+import { pushState, turnOffPush, turnOnPush, type PushState } from './push';
+import { ErrorBox, useAction } from './ui';
 import { PayoutAccount, useRider } from './Rider';
 
 const RIDER_STATUS = {
@@ -34,6 +37,7 @@ export function ProfileTab({ me, onSignOut }: { me: { fullName: string | null; p
           {rider.statusNote && <div className="small">{rider.statusNote}</div>}
         </div>
       )}
+      <Notifications rider={!!rider && rider.status === 'active'} />
       {rider && <PayoutAccount />}
       <Documents />
       <div className="panel">
@@ -46,5 +50,38 @@ export function ProfileTab({ me, onSignOut }: { me: { fullName: string | null; p
         Sign out
       </button>
     </section>
+  );
+}
+
+/** Turn phone notifications on or off for this device. */
+export function Notifications({ rider }: { rider: boolean }) {
+  const [state, setState] = useState<PushState | null>(null);
+  const a = useAction();
+  useEffect(() => {
+    void pushState().then(setState).catch(() => setState('unsupported'));
+  }, []);
+  if (state === null) return null;
+  return (
+    <div className="panel">
+      <h2>Notifications</h2>
+      <p className="small muted">{rider ? 'New jobs near you, your deliveries, and payments.' : 'Your deliveries and payments.'}</p>
+      {state === 'on' && (
+        <div className="row">
+          <span className="small">On for this phone.</span>
+          <button className="link" disabled={a.busy} onClick={() => void a.run(async () => (await turnOffPush(), setState('off')))}>
+            Turn off
+          </button>
+        </div>
+      )}
+      {state === 'off' && (
+        <button className="secondary" disabled={a.busy} onClick={() => void a.run(async () => (await turnOnPush(), setState('on')))}>
+          Turn on notifications
+        </button>
+      )}
+      {state === 'blocked' && <p className="small">Notifications are blocked for this site. Allow them in your browser settings, then come back.</p>}
+      {state === 'needs-install' && <p className="small">On iPhone, first add this app to your Home Screen (Share, then Add to Home Screen), then open it from there.</p>}
+      {state === 'unsupported' && <p className="small muted">This phone's browser cannot show notifications.</p>}
+      <ErrorBox error={a.error} />
+    </div>
   );
 }
