@@ -12,6 +12,7 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | Payouts | Paystack, Monnify, Flutterwave | `SandboxPayouts` (account-name check, recipients, transfers, signed outcome webhook; fees mirror Paystack NG published pricing) | simulated |
 | ConditionalSettlement | authorised bank/payment partner | — | blocked: no partner |
 | Messaging | Termii, Africa's Talking, WhatsApp Business, Firebase | `SandboxMessaging` (in-memory outbox; refused in production config) | simulated |
+| Push (Messaging channel `push`) | Web Push (browser push services: FCM, Mozilla, Apple), standard protocol RFC 8030/8291 with VAPID RFC 8292 | `PushMessaging` in the API: records every push through the inner Messaging (the sandbox inbox shows them) and, when `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` are set, sends to each subscribed device with the `web-push` library; deletes subscriptions the push service reports gone (404/410) | live when keys are set (local runs generate keys) / recorded only |
 | Routes (Maps) | Google Maps, Mapbox | `SandboxRoutes` (straight line × 1.3) | simulated |
 | Telematics | Traccar, Wialon | — | not started (Phase 2) |
 | ExternalSigning | DocuSign and similar | — | optional |
@@ -19,6 +20,18 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | BusinessRegistry | CAC verification | — | not started (Phase 4) |
 
 Update this file in the same commit as any adapter change.
+
+## Push templates
+
+Wording lives in `apps/api/src/notifications/push.ts`. `to` is the person id; every push opens a page in the customer app.
+
+| Template | To | Variables | Says |
+| --- | --- | --- | --- |
+| `push_job_nearby` | online riders within the search radius (not the sender; cash jobs not to riders over the cash-debt limit) | `earning`, `pickup`, `reference` | New job near you · Earn {earning} · from {pickup} |
+| `push_job_accepted` | sender | `reference`, `rider` | A rider is coming · {rider} accepted {reference}. |
+| `push_job_picked_up` | sender | `reference` | Picked up · {reference} is on its way. |
+| `push_job_delivered` | sender | `reference` | Delivered · {reference} has been delivered. |
+| `push_payment_received` | account holder, when a payment posts with no problem | `amount`, `reference` | Payment received · {amount} for {reference}. Thank you. |
 
 ## SMS templates
 

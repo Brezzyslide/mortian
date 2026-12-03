@@ -73,7 +73,7 @@ const APP_CSP = [
   `connect-src 'self' ${GOOGLE} data: blob:`,
   "font-src 'self' https://fonts.gstatic.com",
   'frame-src *.google.com',
-  'worker-src blob:',
+  "worker-src 'self' blob:", // the notification service worker, and the map's workers
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

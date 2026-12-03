@@ -150,3 +150,20 @@ describe('reconciliation invariants', () => {
     expect(await bookNet(db.pool, 'financing')).toBe(0n);
   });
 });
+
+describe('payment received push', () => {
+  it('tells the account holder by push once a payment is posted to their account', async () => {
+    const { SandboxMessaging } = await import('@project/adapters');
+    const messaging = new SandboxMessaging();
+    const withPush = new CollectionsService(db.pool, provider, messaging);
+    const person = (await db.pool.query(`INSERT INTO person (phone, full_name) VALUES ('+2348091239876', 'Payer') RETURNING id`)).rows[0].id;
+    const fa = await withPush.openAccount(person, 'motorcycle_ride_to_own');
+    await db.pool.query(`UPDATE finance_account SET status = 'active' WHERE id = $1`, [fa.id]);
+    const va = await withPush.provisionVirtualAccount(fa.id, 'Payer');
+    const w = provider.buildWebhook({ reference: `push-test-${Date.now()}`, accountNumber: va.accountNumber, amountKobo: '250000', paidAt: '2026-11-23T08:00:00Z' });
+    await withPush.ingestWebhook(w.body, w.headers);
+    await new Promise((r) => setTimeout(r, 30));
+    const push = messaging.sent.find((m) => m.channel === 'push');
+    expect(push).toMatchObject({ to: person, templateId: 'push_payment_received', vars: { amount: '₦2,500.00', reference: fa.reference } });
+  });
+});
