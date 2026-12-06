@@ -191,3 +191,9 @@ button.card-pic .picture { margin-bottom: 8px; }
 .value strong { font-family: var(--serif); font-weight: 400; font-size: 19px; }
 .value > span > span { font-size: 14px; color: var(--muted); }
 .tagline { font-family: var(--serif); font-size: 22px; letter-spacing: 0.01em; color: var(--accent); }
+
+.soon { display: flex; flex-direction: column; }
+.soon .label { padding-bottom: 6px; }
+.soon-item { display: flex; flex-direction: column; gap: 2px; padding: 14px 0; border-top: 1px solid var(--hairline); }
+.soon-item .offer-name { font-size: 18px; color: var(--muted); }
+.soon-item .offer-text { font-size: 14px; }

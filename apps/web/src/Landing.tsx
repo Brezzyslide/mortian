@@ -6,6 +6,8 @@ import { EarnPicture, Icon, OwnPicture, ParcelPicture, RiderPicture } from './Pi
 export interface OpenNow {
   products: { productCode: string; name: string; summary: string }[];
   deliveries: boolean;
+  /** Built but not open yet. Absent from older APIs. */
+  comingSoon?: { productCode: string; name: string; summary: string }[];
 }
 
 /**
@@ -88,6 +90,30 @@ export function Landing({ signIn }: { signIn: (next?: string) => void }) {
           )}
         </div>
       )}
+
+      {open && (open.comingSoon?.length || !open.deliveries) ? (
+        <div className="soon">
+          <div className="label">Coming soon</div>
+          {open.comingSoon?.map((p) => (
+            <div key={p.productCode} className="soon-item">
+              <span className="offer-name">{p.name}</span>
+              <span className="offer-text">{SHORT[p.productCode] ?? p.summary}</span>
+            </div>
+          ))}
+          {!open.deliveries && (
+            <>
+              <div className="soon-item">
+                <span className="offer-name">Send across town</span>
+                <span className="offer-text">Connecting people.</span>
+              </div>
+              <div className="soon-item">
+                <span className="offer-name">Earn a living riding</span>
+                <span className="offer-text">Paid to your bank.</span>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
 
       {bike && (
         <div>
