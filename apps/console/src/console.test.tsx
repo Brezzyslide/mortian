@@ -786,3 +786,42 @@ describe('office cash', () => {
     expect(screen.queryByRole('button', { name: 'Record deposit' })).toBeNull();
   });
 });
+
+describe('tier APR', () => {
+  const WARN = ["APR at the defaults is 52.7%, above the app stores' 36% limit."];
+  const APR = { atDefault: { aprBps: 5270, effectiveBps: 6900, termDays: 365 }, highest: { aprBps: 7900, effectiveBps: 9000, termDays: 270 }, shortestTermDays: 270, storeWarnings: WARN };
+  const CONFIG = {
+    frequency: 'daily',
+    interestMethod: 'flat',
+    assetPriceKobo: { min: '50000000', max: '300000000' },
+    bounds: { annualInterestBps: { default: 3000, min: 2400, max: 3600 }, tenorPeriods: { default: 365, min: 270, max: 545 } },
+  };
+
+  it('shows the true APR, warns past the app-store limits, and needs a deliberate yes to publish such terms', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'mgr', kind: 'staff', mfa: true, roles: ['manager'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/lending/tiers/motorcycle_ride_to_own')
+        return { status: 200, body: { tiers: [{ id: 't1', tier: 'A', version: 1, is_placeholder: true, created_at: '2026-12-01T00:00:00Z', config: CONFIG, apr: APR }] } };
+      if (url === '/v1/admin/lending/tiers/apr') return { status: 200, body: { apr: APR } };
+      if (url === '/v1/admin/lending/tiers/motorcycle_ride_to_own/A') return { status: 201, body: {} };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/tiers');
+    render(<App />);
+    expect(await screen.findByText('APR 52.7%')).toBeInTheDocument();
+    expect(screen.getByText(/up to 79\.0% within the bounds/)).toBeInTheDocument();
+    expect(screen.getByText(WARN[0]!)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Publish a new version' }));
+    await user.click(screen.getByRole('button', { name: 'Check APR and publish' }));
+    await waitFor(() => expect(calls).toContain('POST /v1/admin/lending/tiers/apr'));
+    expect(calls).not.toContain('POST /v1/admin/lending/tiers/motorcycle_ride_to_own/A');
+    const publish = screen.getByRole('button', { name: 'Publish version 2' });
+    expect(publish).toBeDisabled();
+    await user.click(screen.getByLabelText(/Publish anyway/));
+    await user.click(publish);
+    await waitFor(() => expect(calls).toContain('POST /v1/admin/lending/tiers/motorcycle_ride_to_own/A'));
+  });
+});

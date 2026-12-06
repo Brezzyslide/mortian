@@ -27,6 +27,7 @@ export const PLACEHOLDERS = [
   'guarantors.list',
   'guarantor.maxLiability',
   'schedule.summary',
+  'interest.apr',
   'school.name',
   'school.studentName',
   'school.term',
@@ -145,6 +146,7 @@ export function keyTerms(
       { key: 'financed', text: `Amount financed: ${v['financed.amount']} after a deposit of ${v['deposit.amount']}.` },
       { key: 'instalments', text: `${v['instalment.count']} ${v['instalment.frequency']} instalments of about ${v['instalment.amount']}.` },
       { key: 'total', text: `Total payable: ${v['total.payable']}.` },
+      ...(v['interest.apr'] ? [{ key: 'apr', text: `APR, the true yearly cost of borrowing: ${v['interest.apr']}.` }] : []),
       { key: 'penalty', text: `Penalty interest of ${v['penalty.dailyRate']} a day on overdue amounts after ${v['penalty.graceDays']} grace day(s).` },
       v['school.name']
         ? { key: 'school_paid', text: `The fees of ${v['asset.price']} are paid straight to ${v['school.name']}; I receive no cash.` }

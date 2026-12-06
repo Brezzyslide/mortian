@@ -117,6 +117,9 @@ describe('signing in order, end to end', () => {
     expect(view.documentText).toContain('₦1,500,000.00');
     // the party is the registered company, not the product name
     expect(view.documentText).toContain(`Between ${brand.legalName} ("the Company")`);
+    // the borrower sees the true yearly cost: placeholder flat pricing is well above the stated flat rate
+    const apr = view.keyTerms.find((k: { key: string }) => k.key === 'apr');
+    expect(apr?.text).toMatch(/^APR, the true yearly cost of borrowing: \d+(\.\d+)?%\.$/);
     expect(createHash('sha256').update(view.documentText).digest('hex')).toBe(documentSha256);
 
     expect((await signAs(fa.bPhone)).next).toBe('guarantor');

@@ -80,6 +80,13 @@ describe('motorcycle ride-to-own over HTTP', () => {
     expect(seed.body.created).toEqual(expect.arrayContaining(['motorcycle_ride_to_own:A', 'motorcycle_ride_to_own:B', 'motorcycle_ride_to_own:C', 'phone_financing:A', 'school_fee_financing:C']));
     expect(seed.body.created).toHaveLength(15);
     expect((await http.post('/v1/admin/lending/tiers/seed-placeholders').set(bearer('root')).expect(200)).body.created).toEqual([]);
+    // every tier comes with its true APR; placeholder flat pricing breaks the app-store limit
+    const tiers = (await http.get('/v1/admin/lending/tiers/motorcycle_ride_to_own').set(bearer('uw')).expect(200)).body.tiers;
+    expect(tiers[0].apr.atDefault.aprBps).toBeGreaterThan(3600);
+    expect(tiers[0].apr.storeWarnings.join(' ')).toContain('36%');
+    const bad = await http.post('/v1/admin/lending/tiers/apr').set(bearer('uw')).send({ config: { frequency: 'daily' } }).expect(400);
+    expect(bad.body.error).toBe('invalid_config');
+    await http.post('/v1/admin/lending/tiers/apr').set(bearer('rider')).send({ config: tiers[0].config }).expect(403);
     await http.post('/v1/admin/lending/products/motorcycle_ride_to_own/live').set(bearer('mgr')).send({ live: true }).expect(403);
     await http.post('/v1/admin/lending/products/motorcycle_ride_to_own/live').set(bearer('root')).send({ live: true }).expect(200);
   });
