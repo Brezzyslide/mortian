@@ -25,7 +25,7 @@ export interface AppStackProps extends StackProps {
   readonly appSg: ec2.ISecurityGroup;
   readonly db: rds.DatabaseInstance;
   readonly dbName: string;
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook', secrets.ISecret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack', secrets.ISecret>;
   readonly alertEmail?: string;
   readonly contractsBucket: s3.IBucket;
   readonly kycBucket: s3.IBucket;
@@ -65,9 +65,17 @@ export class AppStack extends Stack {
       DB_SSL_CA_FILE: '/etc/rds/global-bundle.pem',
       MESSAGING_PROVIDER: 'sandbox',
       COLLECTIONS_PROVIDER: 'sandbox',
+      PAYMENTS_PROVIDER: s.paymentsProvider,
       CONTRACTS_BUCKET: props.contractsBucket.bucketName,
       KYC_BUCKET: props.kycBucket.bucketName,
       ...(props.publicBaseUrl ? { SIGNING_BASE_URL: `${props.publicBaseUrl.replace(/\/$/, '')}/sign/` } : {}),
+      ...(props.publicBaseUrl
+        ? {
+            // Paystack needs an email per payment; receipts go to <phone>@customers.<host>.
+            PAYSTACK_CUSTOMER_EMAIL_DOMAIN: `customers.${new URL(props.publicBaseUrl).hostname}`,
+            PAYSTACK_CALLBACK_BASE_URL: `${props.publicBaseUrl.replace(/\/$/, '')}/app/`,
+          }
+        : {}),
     };
     const dbSecret = props.db.secret!;
     const secretsMap: Record<string, ecs.Secret> = {
@@ -77,6 +85,7 @@ export class AppStack extends Stack {
       AUTH_OTP_PEPPER: ecs.Secret.fromSecretsManager(props.appSecrets.otpPepper),
       AUTH_FIELD_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.fieldKey),
       COLLECTIONS_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(props.appSecrets.webhook),
+      ...(s.paymentsProvider === 'paystack' ? { PAYSTACK_SECRET_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.paystack) } : {}),
     };
 
     // ---------------- API service ----------------

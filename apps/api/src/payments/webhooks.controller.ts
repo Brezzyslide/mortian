@@ -33,6 +33,31 @@ export class WebhooksController {
     @Inject(PayoutService) private readonly payouts: PayoutService,
   ) {}
 
+  /**
+   * Paystack sends every event to one URL. Each handler verifies the signature and ignores events
+   * that are not its own: transfers go to payouts, charges and refunds to checkout.
+   */
+  @Public()
+  @Post('paystack')
+  @HttpCode(200)
+  async receivePaystack(@Req() req: RawBodyRequest<Request>) {
+    if (this.checkout.info.provider !== 'paystack' || this.payoutsProvider.info.provider !== 'paystack') throw new NotFoundException();
+    if (!req.rawBody) throw new BadRequestException();
+    try {
+      const payout = await this.payouts.transferOutcome(req.rawBody, req.headers);
+      if (payout.outcome !== 'ignored') return { received: true, outcome: payout.outcome };
+      const charge = await this.dispatch.paymentReceived(req.rawBody, req.headers);
+      return { received: true, outcome: charge.outcome };
+    } catch (err) {
+      if (err instanceof InvalidWebhookSignatureError) {
+        this.log.warn(`Rejected paystack webhook with bad signature from ${req.ip}`);
+        throw new UnauthorizedException();
+      }
+      if (err instanceof InvalidWebhookPayloadError) throw new BadRequestException(err.message);
+      throw err;
+    }
+  }
+
   /** Transfer outcomes for rider payouts. Same rules: verify, then exactly once. */
   @Public()
   @Post('payouts/:provider')

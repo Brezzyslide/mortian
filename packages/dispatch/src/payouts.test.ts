@@ -163,6 +163,18 @@ describe('instant withdrawal', () => {
     expect(await accountBalance(db.pool, dsp.rider(r.ref))).toBe(-600_000n);
     expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
   });
+
+  it('a transfer whose answer is lost stays in transit until the webhook, never handed back on a guess', async () => {
+    const r = await withAccount('Gbenga Rider', 600_000n);
+    provider.loseNextAnswer = true;
+    const [p] = await svc.requestInstant(r.id);
+    expect(p).toMatchObject({ status: 'sent' });
+    expect((await svc.summary(r.id)).availableKobo).toBe('0');
+    expect(await accountBalance(db.pool, dsp.rider(r.ref))).toBe(0n);
+    await outcome(p!.reference, 'succeeded');
+    expect((await svc.summary(r.id)).history[0]).toMatchObject({ status: 'succeeded' });
+    expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+  });
 });
 
 describe('weekly payout', () => {

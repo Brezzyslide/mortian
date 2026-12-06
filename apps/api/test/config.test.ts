@@ -39,6 +39,18 @@ describe('loadConfig', () => {
     ).toThrow(/DB_SSL_CA_FILE/);
   });
 
+  it('Paystack needs its key and an email domain; live keys only in production, test keys never there', () => {
+    const base = { ...keys, DATABASE_URL: 'postgres://x', PAYMENTS_PROVIDER: 'paystack' };
+    expect(() => loadConfig(base)).toThrow(/PAYSTACK_SECRET_KEY/);
+    expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_test_abc' })).toThrow(/PAYSTACK_CUSTOMER_EMAIL_DOMAIN/);
+    const ok = loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_test_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng', PAYSTACK_WEBHOOK_SECRETS: 'whsec_a, whsec_b' });
+    expect(ok.PAYSTACK_WEBHOOK_SECRETS).toEqual(['whsec_a', 'whsec_b']);
+    expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'pk_test_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng' })).toThrow(/PAYSTACK_SECRET_KEY/);
+    expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_live_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng' })).toThrow(/only production/);
+    expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_test_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng', PAYSTACK_WEBHOOK_SECRETS: 'not-a-secret' })).toThrow(/whsec_/);
+    expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_test_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng', PAYSTACK_CALLBACK_BASE_URL: 'http://app.example.ng/app/' })).toThrow(/https/);
+  });
+
   it('requires some way to reach the database', () => {
     expect(() => loadConfig({ ...keys })).toThrow(/DATABASE_URL/);
   });

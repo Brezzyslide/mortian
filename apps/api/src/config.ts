@@ -43,6 +43,20 @@ const schema = z
     MESSAGING_PROVIDER: z.enum(['sandbox']).default('sandbox'),
     COLLECTIONS_PROVIDER: z.enum(['sandbox']).default('sandbox'),
     COLLECTIONS_WEBHOOK_SECRET: z.string().min(16),
+    /** Checkout (fares, commission owed, refunds) and rider payouts. */
+    PAYMENTS_PROVIDER: z.enum(['sandbox', 'paystack']).default('sandbox'),
+    /** sk_test_… outside production, sk_live_… in production. Signs API calls and legacy webhooks. */
+    PAYSTACK_SECRET_KEY: z.string().regex(/^sk_(test|live)_[A-Za-z0-9]+$/, 'a Paystack secret key (sk_test_… or sk_live_…)').optional(),
+    /** Paystack webhook signing secrets (whsec_…, comma-separated while rotating). Once set, Paystack-Signature is required. */
+    PAYSTACK_WEBHOOK_SECRETS: z
+      .string()
+      .default('')
+      .transform((v) => v.split(',').map((x) => x.trim()).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^whsec_[A-Za-z0-9_]+$/, 'whsec_… signing secrets'))),
+    /** Paystack needs an email per payment; customers sign in by phone. Receipts go to <phone>@<this domain>. */
+    PAYSTACK_CUSTOMER_EMAIL_DOMAIN: z.string().regex(/^(?=.{4,200}$)([a-z0-9-]+\.)+[a-z]{2,}$/, 'a domain name').optional(),
+    /** The customer app's address (https://host/app/). Paystack sends customers back here after paying. */
+    PAYSTACK_CALLBACK_BASE_URL: z.url().refine((u) => u.startsWith('https://') && u.endsWith('/app/'), 'https://host/app/').optional(),
     /** Absolute URL of the signing page; signer links are this plus #token. */
     SIGNING_BASE_URL: z.url().optional(),
     /** S3 bucket for executed contracts (Object Lock). Without it documents are kept in memory (dev/test only). */
@@ -99,6 +113,16 @@ const schema = z
         path: ['COLLECTIONS_PROVIDER'],
         message: 'sandbox collections is not allowed in production: no real money would be collected',
       });
+    }
+    if (c.PAYMENTS_PROVIDER === 'paystack') {
+      if (!c.PAYSTACK_SECRET_KEY) ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'required when PAYMENTS_PROVIDER is paystack' });
+      if (!c.PAYSTACK_CUSTOMER_EMAIL_DOMAIN) ctx.addIssue({ code: 'custom', path: ['PAYSTACK_CUSTOMER_EMAIL_DOMAIN'], message: 'required when PAYMENTS_PROVIDER is paystack' });
+    }
+    if (c.PAYSTACK_SECRET_KEY?.startsWith('sk_live_') && c.APP_ENV !== 'production') {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'a live Paystack key moves real money: only production may use it' });
+    }
+    if (c.PAYSTACK_SECRET_KEY?.startsWith('sk_test_') && c.APP_ENV === 'production') {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'production needs the live key (sk_live_…)' });
     }
     if (c.APP_ENV === 'production' && c.MESSAGING_PROVIDER === 'sandbox') {
       ctx.addIssue({

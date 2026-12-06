@@ -7,9 +7,9 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | IdentityVerification | Smile ID, Youverify, Prembly, Dojah, VerifyMe | `SandboxIdentityVerification` | simulated |
 | CreditCheck | CRC, FirstCentral, CreditRegistry, CreditChek | — | interface |
 | BankDataInsight | Mono, Okra | — | not started (Phase 3) |
-| Collections | Paystack, Monnify, Flutterwave | `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | simulated |
-| Checkout | Paystack (Pay with Transfer / checkout) | `SandboxCheckout` (own webhook format, HMAC-SHA512; shares the collections secret, as Paystack signs all webhooks with one key) | simulated |
-| Payouts | Paystack, Monnify, Flutterwave | `SandboxPayouts` (account-name check, recipients, transfers, signed outcome webhook; fees mirror Paystack NG published pricing) | simulated |
+| Collections | Paystack (Dedicated Virtual Accounts), Monnify, Flutterwave | `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | simulated |
+| Checkout | Paystack (Pay with Transfer / checkout) | `PaystackCheckout` (Initialize Transaction, charge.success, Create Refund with our reference, refund.processed/failed); `SandboxCheckout` for tests and the local run | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys (`docs/paystack.md`) |
+| Payouts | Paystack, Monnify, Flutterwave | `PaystackPayouts` (List Banks, Resolve Account, nuban recipients, transfers from balance, transfer.success/failed/reversed); `SandboxPayouts` for tests | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys |
 | ConditionalSettlement | authorised bank/payment partner | — | blocked: no partner |
 | Messaging | Termii, Africa's Talking, WhatsApp Business, Firebase | `SandboxMessaging` (in-memory outbox; refused in production config) | simulated |
 | Routes (Maps) | Google Maps, Mapbox | `SandboxRoutes` (straight line × 1.3) | simulated |
@@ -44,5 +44,5 @@ Staff setup links are shown in the console for the admin to pass on; they are no
 
 **Maps (customer app, in the browser).** Google Maps JavaScript API, Places (New) autocomplete and Geocoding, called from the customer's browser, not through a port: a browser key (`VITE_GOOGLE_MAPS_KEY` at build time; locally in `.env`, in CI the repository variable `GOOGLE_MAPS_KEY`) restricted by HTTP referrer to our sites and to those three APIs, with daily quotas inside Google's free monthly allowance. Live wherever a key is set. The customer app sends its origin as referrer and allows Google in its CSP (`infra/lib/edge-stack.ts`, customer app only). Fares still use the sandbox `Routes` estimate (straight line × 1.3); a real routes adapter would be a separate change.
 
-**Checkout refunds.** The `Checkout` port gains `refund()` (accepted, outcome later by webhook) and `parseRefundWebhook()`, and adapters throw `RefundRejectedError` only for a definite refusal; any other error means the outcome is unknown. The sandbox implements both (`failNextRefund('rejected' | 'unknown')`, `buildRefundWebhook`). The real Paystack adapter will be written from Paystack's published refund documentation with sandbox keys, like the rest of the provider.
+**Checkout refunds.** The `Checkout` port has `refund()` (accepted, outcome later by webhook) and `parseRefundWebhook()`; adapters throw `RefundRejectedError` only for a definite refusal. `PaystackCheckout` sends our refund reference (RF-…), so a repeated request is refused by Paystack with 409 and can never refund twice.
 

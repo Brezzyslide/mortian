@@ -6,6 +6,9 @@ import pg from 'pg';
 import {
   FolderDocumentStore,
   MemoryDocumentStore,
+  PaystackCheckout,
+  PaystackClient,
+  PaystackPayouts,
   S3DocumentStore,
   SandboxCheckout,
   SandboxCollections,
@@ -63,6 +66,29 @@ export function createMessaging(config: AppConfig): Messaging {
   }
 }
 
+/** Checkout and payouts for this config: our sandbox, or Paystack. */
+export function createPayments(config: AppConfig, now: () => Date = () => new Date()): { checkout: Checkout; payouts: Payouts } {
+  switch (config.PAYMENTS_PROVIDER) {
+    case 'sandbox':
+      // The sandbox signs every webhook with one secret, as Paystack signs with one key.
+      return { checkout: new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET), payouts: new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET) };
+    case 'paystack': {
+      const key = config.PAYSTACK_SECRET_KEY!;
+      const client = new PaystackClient(key);
+      const keys = { secretKey: key, signingSecrets: config.PAYSTACK_WEBHOOK_SECRETS, now };
+      const domain = config.PAYSTACK_CUSTOMER_EMAIL_DOMAIN!;
+      const base = config.PAYSTACK_CALLBACK_BASE_URL;
+      return {
+        checkout: new PaystackCheckout(client, keys, {
+          customerEmail: (phone) => `${phone.replace(/\D/g, '')}@${domain}`,
+          ...(base ? { callbackUrl: (ref: string) => (/^DJ-\d+$/.test(ref) ? `${base}deliveries/${ref}` : base) } : {}),
+        }),
+        payouts: new PaystackPayouts(client, keys),
+      };
+    }
+  }
+}
+
 @Global()
 @Module({})
 export class InfraModule implements OnApplicationShutdown {
@@ -74,10 +100,9 @@ export class InfraModule implements OnApplicationShutdown {
     const now = () => clock.now();
     const messaging = overrides.messaging ?? createMessaging(config);
     const collections = overrides.collections ?? new SandboxCollections(config.COLLECTIONS_WEBHOOK_SECRET);
-    // Paystack signs every webhook with the one secret key, so checkout shares the collections secret.
-    const checkout = overrides.checkout ?? new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET);
-    // Paystack again signs transfer webhooks with the same secret key.
-    const payouts = overrides.payouts ?? new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET);
+    const payments = createPayments(config, now);
+    const checkout = overrides.checkout ?? payments.checkout;
+    const payouts = overrides.payouts ?? payments.payouts;
     const dispatch = new DispatchService(pool, overrides.routes ?? new SandboxRoutes(), checkout, messaging, {
       // A key of its own, derived so no new secret is needed: delivery codes never reuse the OTP pepper directly.
       codePepper: createHash('sha256').update('dispatch-codes:').update(config.AUTH_OTP_PEPPER).digest(),

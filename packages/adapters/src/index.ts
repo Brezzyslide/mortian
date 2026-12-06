@@ -5,3 +5,7 @@ export * from './sandbox/collections.js';
 export * from './documents.js';
 export * from './sandbox/dispatch.js';
 export * from './sandbox/payouts.js';
+export * from './paystack/http.js';
+export * from './paystack/webhook.js';
+export * from './paystack/checkout.js';
+export * from './paystack/payouts.js';

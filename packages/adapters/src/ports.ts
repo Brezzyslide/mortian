@@ -149,6 +149,17 @@ export class AccountNotFoundError extends Error {
   }
 }
 
+/**
+ * The provider may or may not have started the transfer (timeout, 5xx, connection dropped).
+ * The payout must not be treated as failed: its outcome arrives by webhook.
+ */
+export class TransferOutcomeUnknownError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TransferOutcomeUnknownError';
+  }
+}
+
 export interface TransferResult {
   readonly providerTransferId: string;
 }

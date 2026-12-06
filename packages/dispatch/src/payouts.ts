@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Messaging, Payouts } from '@project/adapters';
-import { AccountNotFoundError } from '@project/adapters';
+import { AccountNotFoundError, TransferOutcomeUnknownError } from '@project/adapters';
 import { formatNaira, kobo } from '@project/domain';
 import { recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
@@ -437,6 +437,12 @@ export class PayoutService {
         await this.pool.query(`UPDATE payout SET status = 'sent', provider_transfer_id = $2 WHERE id = $1 AND status = 'pending'`, [p.id, r.providerTransferId]);
         out.push({ reference: p.reference, kind: p.kind, netKobo: p.net.toString(), status: 'sent' });
       } catch (e) {
+        if (e instanceof TransferOutcomeUnknownError) {
+          // The provider may have sent it. Never hand the money back on a guess: the webhook decides.
+          await this.pool.query(`UPDATE payout SET status = 'sent' WHERE id = $1 AND status = 'pending'`, [p.id]);
+          out.push({ reference: p.reference, kind: p.kind, netKobo: p.net.toString(), status: 'sent' });
+          continue;
+        }
         await this.settle(p.reference, 'failed', `Could not start transfer: ${(e as Error).message}`, `sync-failure:${p.reference}`);
         out.push({ reference: p.reference, kind: p.kind, netKobo: p.net.toString(), status: 'failed' });
       }

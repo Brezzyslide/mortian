@@ -17,7 +17,7 @@ export interface DataStackProps extends StackProps {
 export class DataStack extends Stack {
   readonly db: rds.DatabaseInstance;
   readonly dbName = 'app';
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook', secrets.Secret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack', secrets.Secret>;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
@@ -67,6 +67,9 @@ export class DataStack extends Stack {
       otpPepper: gen('OtpPepper', 'Pepper for OTP code hashes'),
       fieldKey: gen('FieldKey', 'Key material for TOTP secret encryption'),
       webhook: gen('CollectionsWebhookSecret', 'Collections provider webhook signing secret (sandbox until a provider is chosen)'),
+      // A placeholder until the real key is pasted in (Secrets Manager → Set secret value). Read only
+      // when the stage's paymentsProvider is 'paystack'.
+      paystack: gen('PaystackSecretKey', 'Paystack secret key: replace with sk_test_… (staging) or sk_live_… (production)'),
     };
   }
 }
