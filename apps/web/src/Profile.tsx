@@ -1,4 +1,5 @@
 import { brand } from '@project/domain';
+import { BvnPanel } from './Bvn';
 import { Documents } from './Documents';
 import { PayoutAccount, useRider } from './Rider';
 
@@ -35,6 +36,7 @@ export function ProfileTab({ me, onSignOut }: { me: { fullName: string | null; p
         </div>
       )}
       {rider && <PayoutAccount />}
+      <BvnPanel />
       <Documents />
       <div className="panel">
         <h2>Help</h2>

@@ -7,7 +7,7 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | IdentityVerification | Smile ID, Youverify, Prembly, Dojah, VerifyMe | `SandboxIdentityVerification` | simulated |
 | CreditCheck | CRC, FirstCentral, CreditRegistry, CreditChek | — | interface |
 | BankDataInsight | Mono, Okra | — | not started (Phase 3) |
-| Collections | Paystack (Dedicated Virtual Accounts), Monnify, Flutterwave | `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | simulated |
+| Collections | Paystack (Dedicated Virtual Accounts), Monnify, Flutterwave | `PaystackCollections` (Assign Dedicated Account with BVN validation, assignment/identification webhooks, dedicated_nuban charge.success); `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | **built from Paystack's docs, not yet run against Paystack test mode** |
 | Checkout | Paystack (Pay with Transfer / checkout) | `PaystackCheckout` (Initialize Transaction, charge.success, Create Refund with our reference, refund.processed/failed); `SandboxCheckout` for tests and the local run | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys (`docs/paystack.md`) |
 | Payouts | Paystack, Monnify, Flutterwave | `PaystackPayouts` (List Banks, Resolve Account, nuban recipients, transfers from balance, transfer.success/failed/reversed); `SandboxPayouts` for tests | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys |
 | ConditionalSettlement | authorised bank/payment partner | — | blocked: no partner |

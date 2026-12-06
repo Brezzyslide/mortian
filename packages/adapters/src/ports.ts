@@ -76,9 +76,40 @@ export class InvalidWebhookPayloadError extends Error {
   }
 }
 
+/** Who a repayment account is for. Providers that validate identity need the BVN block. */
+export interface RepaymentAccountCustomer {
+  readonly fullName: string;
+  /** E.164, e.g. +2348012345678. */
+  readonly phone: string | null;
+  readonly bvn: { readonly bvn: string; readonly bankCode: string; readonly accountNumber: string } | null;
+}
+
+/** Opening an account: done at once, or started and answered later (webhook or check). */
+export type OpenAccountResult =
+  | { readonly status: 'active'; readonly account: VirtualAccount }
+  | { readonly status: 'pending'; readonly providerReference: string };
+
+export type AccountCheck =
+  | { readonly status: 'active'; readonly account: VirtualAccount }
+  | { readonly status: 'pending' }
+  | { readonly status: 'failed'; readonly reason: string };
+
+/** Something happened to a pending account: it failed, or it may be ready (look it up). */
+export interface AccountEvent {
+  readonly providerReference: string;
+  readonly outcome: { readonly status: 'failed'; readonly reason: string } | { readonly status: 'check' };
+}
+
 export interface Collections {
   readonly info: AdapterInfo;
-  createVirtualAccount(financeAccountId: string, customerName: string): Promise<VirtualAccount>;
+  /** True when opening an account needs the customer's BVN and the bank account linked to it. */
+  readonly needsBvn: boolean;
+  /** financeRef (FA-…) is ours and stable, so a retry asks for the same account. */
+  createVirtualAccount(financeRef: string, customer: RepaymentAccountCustomer): Promise<OpenAccountResult>;
+  /** Looks up a pending account. */
+  checkVirtualAccount(providerReference: string): Promise<AccountCheck>;
+  /** Signature checked. Returns null for events that are not about opening accounts. */
+  parseAccountWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): AccountEvent | null;
   /**
    * Verifies the provider signature over the exact raw bytes, then parses the body.
    * Throws InvalidWebhookSignatureError or InvalidWebhookPayloadError.

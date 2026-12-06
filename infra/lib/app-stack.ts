@@ -64,7 +64,7 @@ export class AppStack extends Stack {
       DB_NAME: props.dbName,
       DB_SSL_CA_FILE: '/etc/rds/global-bundle.pem',
       MESSAGING_PROVIDER: 'sandbox',
-      COLLECTIONS_PROVIDER: 'sandbox',
+      COLLECTIONS_PROVIDER: s.collectionsProvider,
       PAYMENTS_PROVIDER: s.paymentsProvider,
       CONTRACTS_BUCKET: props.contractsBucket.bucketName,
       KYC_BUCKET: props.kycBucket.bucketName,
@@ -85,7 +85,7 @@ export class AppStack extends Stack {
       AUTH_OTP_PEPPER: ecs.Secret.fromSecretsManager(props.appSecrets.otpPepper),
       AUTH_FIELD_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.fieldKey),
       COLLECTIONS_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(props.appSecrets.webhook),
-      ...(s.paymentsProvider === 'paystack' ? { PAYSTACK_SECRET_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.paystack) } : {}),
+      ...(s.paymentsProvider === 'paystack' || s.collectionsProvider === 'paystack' ? { PAYSTACK_SECRET_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.paystack) } : {}),
     };
 
     // ---------------- API service ----------------

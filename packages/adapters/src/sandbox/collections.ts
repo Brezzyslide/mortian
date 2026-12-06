@@ -3,9 +3,11 @@ import { kobo } from '@project/domain';
 import {
   InvalidWebhookPayloadError,
   InvalidWebhookSignatureError,
+  type AccountCheck,
+  type AccountEvent,
   type Collections,
   type IncomingPayment,
-  type VirtualAccount,
+  type OpenAccountResult,
 } from '../ports.js';
 
 export const SANDBOX_SIGNATURE_HEADER = 'x-sandbox-signature';
@@ -31,10 +33,21 @@ export class SandboxCollections implements Collections {
     if (webhookSecret.length < 16) throw new Error('webhookSecret must be at least 16 characters');
   }
 
-  async createVirtualAccount(financeAccountId: string): Promise<VirtualAccount> {
+  /** The sandbox opens accounts at once and does not need a BVN (tests decide; production never runs it). */
+  readonly needsBvn = false;
+
+  async createVirtualAccount(financeRef: string): Promise<OpenAccountResult> {
     // 99xxxxxxxx: a range no Nigerian bank issues, so a sandbox number can never be mistaken for a real one.
     const accountNumber = `99${randomInt(0, 100_000_000).toString().padStart(8, '0')}`;
-    return { accountNumber, bankName: 'Sandbox Bank', providerReference: `sbx-va-${financeAccountId}` };
+    return { status: 'active', account: { accountNumber, bankName: 'Sandbox Bank', providerReference: `sbx-va-${financeRef}` } };
+  }
+
+  async checkVirtualAccount(): Promise<AccountCheck> {
+    return { status: 'pending' };
+  }
+
+  parseAccountWebhook(): AccountEvent | null {
+    return null;
   }
 
   sign(rawBody: Buffer | string): string {

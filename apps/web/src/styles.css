@@ -191,3 +191,14 @@ button.card-pic .picture { margin-bottom: 8px; }
 .value strong { font-family: var(--serif); font-weight: 400; font-size: 19px; }
 .value > span > span { font-size: 14px; color: var(--muted); }
 .tagline { font-family: var(--serif); font-size: 22px; letter-spacing: 0.01em; color: var(--accent); }
+
+/* A checkbox with its wording beside it (consent). */
+label.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+label.check input {
+  width: auto;
+  margin-top: 3px;
+}

@@ -8,6 +8,7 @@ import {
   MemoryDocumentStore,
   PaystackCheckout,
   PaystackClient,
+  PaystackCollections,
   PaystackPayouts,
   S3DocumentStore,
   SandboxCheckout,
@@ -24,7 +25,7 @@ import {
 } from '@project/adapters';
 import { ContractsService } from '@project/contracts';
 import { DispatchService, OfficeCashService, PayoutService } from '@project/dispatch';
-import { ArrearsService, AssetService, CollectionsService, CustomerDocumentService, LendingService, SchoolFeeService } from '@project/finance';
+import { ArrearsService, AssetService, BvnService, CollectionsService, CustomerDocumentService, LendingService, SchoolFeeService } from '@project/finance';
 import { IdentityService, StaffAdminService } from '@project/identity';
 import { APP_CONFIG, type AppConfig } from './config.js';
 import { createPool } from './db.js';
@@ -66,12 +67,31 @@ export function createMessaging(config: AppConfig): Messaging {
   }
 }
 
+/** Loan repayment accounts for this config: our sandbox, or Paystack dedicated virtual accounts. */
+export function createCollections(config: AppConfig, now: () => Date = () => new Date()): Collections {
+  switch (config.COLLECTIONS_PROVIDER) {
+    case 'sandbox':
+      return new SandboxCollections(config.COLLECTIONS_WEBHOOK_SECRET);
+    case 'paystack': {
+      const key = config.PAYSTACK_SECRET_KEY!;
+      return new PaystackCollections(new PaystackClient(key), { secretKey: key, signingSecrets: config.PAYSTACK_WEBHOOK_SECRETS, now }, {
+        emailDomain: config.PAYSTACK_CUSTOMER_EMAIL_DOMAIN!,
+        preferredBank: config.PAYSTACK_DVA_BANK,
+      });
+    }
+  }
+}
+
 /** Checkout and payouts for this config: our sandbox, or Paystack. */
 export function createPayments(config: AppConfig, now: () => Date = () => new Date()): { checkout: Checkout; payouts: Payouts } {
   switch (config.PAYMENTS_PROVIDER) {
     case 'sandbox':
       // The sandbox signs every webhook with one secret, as Paystack signs with one key.
-      return { checkout: new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET), payouts: new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET) };
+      return {
+        checkout: new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET),
+        // On your Mac any account number "exists", so the BVN and payout forms can be tried end to end.
+        payouts: new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET, config.APP_ENV === 'development' ? { anyAccountName: 'SANDBOX ACCOUNT HOLDER' } : {}),
+      };
     case 'paystack': {
       const key = config.PAYSTACK_SECRET_KEY!;
       const client = new PaystackClient(key);
@@ -99,7 +119,8 @@ export class InfraModule implements OnApplicationShutdown {
     const clock = overrides.clock ?? new TestClock(config.TEST_CLOCK_FILE ?? null);
     const now = () => clock.now();
     const messaging = overrides.messaging ?? createMessaging(config);
-    const collections = overrides.collections ?? new SandboxCollections(config.COLLECTIONS_WEBHOOK_SECRET);
+    const collections = overrides.collections ?? createCollections(config, now);
+    const bvn = new BvnService(pool, config.AUTH_FIELD_KEY, now);
     const payments = createPayments(config, now);
     const checkout = overrides.checkout ?? payments.checkout;
     const payouts = overrides.payouts ?? payments.payouts;
@@ -142,7 +163,8 @@ export class InfraModule implements OnApplicationShutdown {
           }),
         },
         { provide: StaffAdminService, useValue: new StaffAdminService(pool) },
-        { provide: CollectionsService, useValue: new CollectionsService(pool, collections) },
+        { provide: CollectionsService, useValue: new CollectionsService(pool, collections, bvn, now) },
+        { provide: BvnService, useValue: bvn },
         { provide: LendingService, useValue: lending },
         { provide: DOCUMENTS, useValue: documents },
         { provide: KYC_DOCUMENTS, useValue: kycDocuments },
@@ -154,7 +176,7 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: SchoolFeeService, useValue: new SchoolFeeService(pool, now) },
         { provide: OfficeCashService, useValue: new OfficeCashService(pool, now) },
       ],
-      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, LendingService, ArrearsService, AssetService, SchoolFeeService, OfficeCashService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
+      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, BvnService, LendingService, ArrearsService, AssetService, SchoolFeeService, OfficeCashService, ContractsService, CustomerDocumentService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
     };
   }
 

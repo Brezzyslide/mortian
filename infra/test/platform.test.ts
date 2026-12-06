@@ -142,6 +142,9 @@ describe('application', () => {
     const sandbox = container(staging.app);
     expect((sandbox.Secrets ?? []).map((x) => x.Name)).not.toContain('PAYSTACK_SECRET_KEY');
     expect(sandbox.Environment).toEqual(expect.arrayContaining([{ Name: 'PAYMENTS_PROVIDER', Value: 'sandbox' }]));
+    const repayOnly = container(build({ ...STAGES.staging, collectionsProvider: 'paystack' }).app);
+    expect((repayOnly.Secrets ?? []).map((x) => x.Name)).toContain('PAYSTACK_SECRET_KEY');
+    expect(repayOnly.Environment).toEqual(expect.arrayContaining([{ Name: 'COLLECTIONS_PROVIDER', Value: 'paystack' }]));
     const live = container(build({ ...STAGES.staging, paymentsProvider: 'paystack' }).app);
     expect((live.Secrets ?? []).map((x) => x.Name)).toContain('PAYSTACK_SECRET_KEY');
     expect((live.Environment ?? []).map((x) => x.Name)).not.toContain('PAYSTACK_SECRET_KEY');
