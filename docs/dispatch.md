@@ -41,6 +41,8 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
 | Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
 | Finance banks office cash | Dr `dsp:bank:office_deposits` / Cr `dsp:cash:office`, against the deposit slip |
+| Approved count shortage | Dr `dsp:expense:cash_shortage` / Cr `dsp:cash:office` |
+| Approved count overage | Dr `dsp:cash:office` / Cr `dsp:income:cash_overage` |
 
 A rider's account balance is what they are owed (credit) or owe (debit). A rider owing more than the cash debt limit sees no cash jobs and cannot accept one until it is recovered; in-app jobs remain open to them, and their earnings reduce the debt.
 
@@ -95,7 +97,6 @@ Billable Google calls per booking: two map loads, one reverse geocode per pin, a
 
 ## Not yet built
 
-- Recording a cash shortage or overage when the office count differs from `dsp:cash:office` (needs a manager approval flow).
 - **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
 
@@ -114,3 +115,12 @@ Console → **Office cash** (finance, manager).
 | GET | `/v1/admin/dispatch/office-cash` | finance, manager |
 | POST | `/v1/admin/dispatch/office-cash/deposits` | finance |
 | POST | `/v1/admin/dispatch/office-cash/deposits/:reference/confirm` | manager |
+| POST | `/v1/admin/dispatch/office-cash/counts` | finance |
+| POST | `/v1/admin/dispatch/office-cash/counts/:reference/decision` | manager |
+
+### Counting the cash
+
+- **Finance** counts the notes and records the total (`OC-…`). It is compared with `dsp:cash:office` at that moment (taken under the deposit lock, so a deposit cannot land mid-count). A match closes at once and posts nothing.
+- **A difference** needs a reason and waits for a manager. Only one count with a difference can be open at a time.
+- **A manager who did not count** approves it, which posts the shortage or overage (idempotency key `office-cash-count:<reference>`, so a retry posts once), or rejects it with a note, which posts nothing and asks for a recount.
+- A decided count is final (database trigger); counts cannot be deleted. Shortages are expensed, not charged to anyone: deciding who pays is a staff matter outside the ledger.

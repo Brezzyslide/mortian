@@ -6,10 +6,13 @@ import { lagosDay } from './time.js';
 
 /** Office cash paid into the bank, until the bank statement is reconciled. Dispatch book. */
 export const OFFICE_DEPOSITS = 'dsp:bank:office_deposits';
+/** Approved count differences. */
+export const CASH_SHORTAGE = 'dsp:expense:cash_shortage';
+export const CASH_OVERAGE = 'dsp:income:cash_overage';
 
 export class OfficeCashError extends Error {
   constructor(
-    readonly code: 'invalid_input' | 'more_than_held' | 'slip_used' | 'not_found' | 'already_confirmed' | 'same_person',
+    readonly code: 'invalid_input' | 'more_than_held' | 'slip_used' | 'not_found' | 'already_confirmed' | 'same_person' | 'count_open' | 'not_pending',
     message?: string,
   ) {
     super(message ?? code);
@@ -148,6 +151,142 @@ export class OfficeCashService {
       await tx.query('UPDATE office_cash_deposit SET confirmed_by = $2, confirmed_at = $3 WHERE reference = $1', [reference, staffId, this.clock()]);
       await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: 'dispatch.office_cash_confirmed', subjectType: 'office_cash_deposit', subjectId: reference });
       return view((await tx.query<Row>(`${SELECT} WHERE d.reference = $1`, [reference])).rows[0]!);
+    });
+  }
+}
+
+export interface CashCount {
+  reference: string;
+  countedKobo: string;
+  bookKobo: string;
+  /** counted − book: negative is a shortage, positive an overage. */
+  differenceKobo: string;
+  reason: string | null;
+  status: 'matched' | 'pending' | 'approved' | 'rejected';
+  countedBy: string;
+  countedByName: string | null;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+
+const COUNT_SELECT = `SELECT c.reference, c.counted_kobo::text, c.book_kobo::text, c.reason, c.status, c.counted_by, a.full_name AS counted_by_name, c.created_at,
+                             c.decided_by, b.full_name AS decided_by_name, c.decided_at, c.decision_note
+                        FROM office_cash_count c JOIN person a ON a.id = c.counted_by LEFT JOIN person b ON b.id = c.decided_by`;
+
+type CountRow = {
+  reference: string; counted_kobo: string; book_kobo: string; reason: string | null; status: CashCount['status']; counted_by: string; counted_by_name: string | null;
+  created_at: Date; decided_by: string | null; decided_by_name: string | null; decided_at: Date | null; decision_note: string | null;
+};
+
+const countView = (r: CountRow): CashCount => ({
+  reference: r.reference,
+  countedKobo: r.counted_kobo,
+  bookKobo: r.book_kobo,
+  differenceKobo: (BigInt(r.counted_kobo) - BigInt(r.book_kobo)).toString(),
+  reason: r.reason,
+  status: r.status,
+  countedBy: r.counted_by,
+  countedByName: r.counted_by_name,
+  createdAt: r.created_at.toISOString(),
+  decidedBy: r.decided_by,
+  decidedByName: r.decided_by_name,
+  decidedAt: r.decided_at?.toISOString() ?? null,
+  decisionNote: r.decision_note,
+});
+
+/**
+ * Counting the office cash against the books. A match closes at once; a difference needs a reason
+ * and a manager other than the counter, who approves (posts it) or rejects (asks for a recount).
+ */
+export class OfficeCashCountService {
+  constructor(
+    private readonly pool: PoolLike,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  async counts(limit = 20): Promise<CashCount[]> {
+    return (await this.pool.query<CountRow>(`${COUNT_SELECT} ORDER BY (c.status = 'pending') DESC, c.created_at DESC, c.reference DESC LIMIT $1`, [limit])).rows.map(countView);
+  }
+
+  async record(staffId: string, countedKobo: bigint, reason: string | null): Promise<CashCount> {
+    if (countedKobo < 0n) throw new OfficeCashError('invalid_input', 'The count cannot be below zero');
+    return inTx(this.pool, async (tx) => {
+      // Deposits change the balance: count against it with no deposit in flight.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('office-cash-deposit'))`);
+      const book = await accountBalance(tx, dsp.officeCash);
+      const why = reason?.trim() || null;
+      if (countedKobo !== book && (!why || why.length < 5)) {
+        throw new OfficeCashError('invalid_input', `The books say ${formatNaira(kobo(book > 0n ? book : 0n))}. Say why the count differs.`);
+      }
+      try {
+        const { rows } = await tx.query<{ reference: string }>(
+          `INSERT INTO office_cash_count (counted_kobo, book_kobo, reason, status, counted_by, created_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING reference`,
+          [countedKobo.toString(), book.toString(), why && why.length >= 5 ? why.slice(0, 500) : null, countedKobo === book ? 'matched' : 'pending', staffId, this.clock()],
+        );
+        await recordAudit(tx, {
+          actorId: staffId,
+          actorKind: 'person',
+          action: 'dispatch.office_cash_counted',
+          subjectType: 'office_cash_count',
+          subjectId: rows[0]!.reference,
+          details: { countedKobo: countedKobo.toString(), bookKobo: book.toString() },
+        });
+        return countView((await tx.query<CountRow>(`${COUNT_SELECT} WHERE c.reference = $1`, [rows[0]!.reference])).rows[0]!);
+      } catch (e) {
+        if ((e as { constraint?: string }).constraint === 'office_cash_count_one_open') throw new OfficeCashError('count_open', 'A count with a difference is waiting for a manager');
+        throw e;
+      }
+    });
+  }
+
+  /** A manager who did not count approves (the difference is posted) or rejects (recount). */
+  async decide(staffId: string, reference: string, decision: 'approved' | 'rejected', note: string | null): Promise<CashCount> {
+    return inTx(this.pool, async (tx) => {
+      const c = (await tx.query<{ status: string; counted_by: string; counted_kobo: string; book_kobo: string }>(
+        'SELECT status, counted_by, counted_kobo::text, book_kobo::text FROM office_cash_count WHERE reference = $1 FOR UPDATE',
+        [reference],
+      )).rows[0];
+      if (!c) throw new OfficeCashError('not_found');
+      if (c.status !== 'pending') throw new OfficeCashError('not_pending', `The count is ${c.status}`);
+      if (c.counted_by === staffId) throw new OfficeCashError('same_person', 'Someone other than the person who counted must decide');
+      if (decision === 'rejected' && !(note?.trim().length)) throw new OfficeCashError('invalid_input', 'Say why, so the recount can fix it');
+      let entryId: string | null = null;
+      if (decision === 'approved') {
+        const diff = BigInt(c.counted_kobo) - BigInt(c.book_kobo);
+        const amount = kobo(diff < 0n ? -diff : diff);
+        entryId = (
+          await postEntryInTx(tx, {
+            idempotencyKey: `office-cash-count:${reference}`,
+            source: 'admin',
+            actorId: staffId,
+            occurredAt: this.clock(),
+            description: `Office cash count ${reference}: ${diff < 0n ? 'shortage' : 'overage'} of ${formatNaira(amount)} approved`,
+            lines:
+              diff < 0n
+                ? [
+                    { account: CASH_SHORTAGE, side: 'debit', amount },
+                    { account: dsp.officeCash, side: 'credit', amount },
+                  ]
+                : [
+                    { account: dsp.officeCash, side: 'debit', amount },
+                    { account: CASH_OVERAGE, side: 'credit', amount },
+                  ],
+          })
+        ).entryId;
+      }
+      await tx.query(`UPDATE office_cash_count SET status = $2, decided_by = $3, decided_at = $4, decision_note = $5, entry_id = $6 WHERE reference = $1`, [
+        reference,
+        decision,
+        staffId,
+        this.clock(),
+        note?.trim() || null,
+        entryId,
+      ]);
+      await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: `dispatch.office_cash_count_${decision}`, subjectType: 'office_cash_count', subjectId: reference, details: { entryId, note } });
+      return countView((await tx.query<CountRow>(`${COUNT_SELECT} WHERE c.reference = $1`, [reference])).rows[0]!);
     });
   }
 }
