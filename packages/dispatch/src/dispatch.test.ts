@@ -700,3 +700,38 @@ describe('buy and deliver: deliveries the company books', () => {
     expect((await svc.companyDeliveryFor(ref))!.reference).toBe(again.reference);
   });
 });
+
+describe('push notifications', () => {
+  const pushesTo = (personId: string) => messaging.sent.filter((m) => m.channel === 'push' && m.to === personId).map((m) => m.templateId);
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+
+  it('nearby online riders hear about a new job; far riders and the sender do not; the sender hears each step', async () => {
+    const near = await activeRider('Near');
+    const far = await activeRider('Far');
+    await svc.updateLocation(far, FAR);
+    const { customer, job } = await booked('cash');
+    await settle();
+    expect(pushesTo(near)).toContain('push_job_nearby');
+    expect(pushesTo(far)).not.toContain('push_job_nearby');
+    expect(pushesTo(customer)).not.toContain('push_job_nearby');
+    const nearby = messaging.sent.find((m) => m.to === near && m.templateId === 'push_job_nearby')!;
+    expect(nearby.vars).toMatchObject({ reference: job.reference, pickup: MARARABA.address, earning: expect.stringMatching(/^₦/) });
+
+    await svc.accept(near, job.reference);
+    const v = await svc.customerView(customer, job.reference);
+    await svc.pickup(near, job.reference, v.pickupCode!, MARARABA);
+    await svc.deliver(near, job.reference, v.deliveryCode!, KARU);
+    await settle();
+    expect(pushesTo(customer)).toEqual(['push_job_accepted', 'push_job_picked_up', 'push_job_delivered']);
+  });
+
+  it('a failing push never fails the work', async () => {
+    const broken = { info: messaging.info, sent: [], send: async (channel: string) => { if (channel === 'push') throw new Error('push service down'); return { id: 'x' }; } };
+    const s2 = new DispatchService(db.pool, new SandboxRoutes(), checkout, broken as never, { codePepper: randomBytes(32) }, clock);
+    const rider = await activeRider();
+    const customer = await person('Sender');
+    const q = await s2.quote(customer, MARARABA, KARU);
+    const job = await s2.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '0803 555 0101' });
+    await expect(s2.accept(rider, job.reference)).resolves.toMatchObject({ status: 'accepted' });
+  });
+});

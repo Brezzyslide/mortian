@@ -412,7 +412,48 @@ export class DispatchService {
       await this.pool.query('UPDATE dispatch_job SET payment_reference = $2, pay_url = $3 WHERE id = $1', [job.id, charge.reference, charge.payUrl]);
       payUrl = charge.payUrl;
     }
+    if (job.status === 'searching') void this.notifyNearbyRiders(job.reference);
     return { ...(await this.customerView(customerId, job.reference)), payUrl };
+  }
+
+  // ---------------- push notifications (best effort, after the change has committed) ----------------
+
+  /** Sends a push to one person. Never throws: a notification must not undo or fail the work. */
+  private push(personId: string, templateId: string, vars: Record<string, string>): void {
+    void this.messaging.send('push', personId, templateId, vars).catch(() => undefined);
+  }
+
+  /** Tells online riders near the pickup that a job is waiting (not the customer, not cash jobs to riders who can't take them). */
+  private async notifyNearbyRiders(reference: string): Promise<void> {
+    try {
+      const pricing = await this.currentPricing();
+      if (!pricing) return;
+      const j = (
+        await this.pool.query<{ customer_id: string; payment_method: string; fare_kobo: string; commission_kobo: string; pickup_lat: number; pickup_lng: number; pickup_address: string }>(
+          `SELECT j.customer_id, j.payment_method, j.fare_kobo, j.commission_kobo, q.pickup_lat, q.pickup_lng, q.pickup_address
+             FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id WHERE j.reference = $1 AND j.status = 'searching'`,
+          [reference],
+        )
+      ).rows[0];
+      if (!j) return;
+      const riders = (
+        await this.pool.query<{ person_id: string; reference: string; last_lat: number | null; last_lng: number | null }>(
+          `SELECT r.person_id, r.reference, r.last_lat, r.last_lng FROM rider r
+            WHERE r.online AND r.status = 'active' AND r.person_id <> $1
+              AND NOT EXISTS (SELECT 1 FROM dispatch_job x WHERE x.rider_id = r.person_id AND x.status IN ('accepted', 'picked_up'))`,
+          [j.customer_id],
+        )
+      ).rows;
+      const earning = formatNaira(kobo(BigInt(j.fare_kobo) - BigInt(j.commission_kobo)));
+      for (const r of riders) {
+        if (r.last_lat === null || r.last_lng === null) continue;
+        if (haversineMeters({ lat: r.last_lat, lng: r.last_lng }, { lat: j.pickup_lat, lng: j.pickup_lng }) > pricing.searchRadiusM) continue;
+        if (j.payment_method === 'cash' && (await this.cashDebt(this.pool, r.reference)) > pricing.cashDebtLimitKobo) continue;
+        this.push(r.person_id, 'push_job_nearby', { earning, pickup: j.pickup_address, reference });
+      }
+    } catch {
+      // best effort
+    }
   }
 
   /**
@@ -426,6 +467,13 @@ export class DispatchService {
       const refund = this.checkout.parseRefundWebhook(rawBody, headers);
       return refund ? this.refundOutcome(refund) : { outcome: 'ignored' as const };
     }
+    const result = await this.recordPayment(paid);
+    // A paid job is now looking for a rider.
+    if ('reference' in result && result.outcome === 'paid') void this.notifyNearbyRiders(result.reference);
+    return result;
+  }
+
+  private async recordPayment(paid: NonNullable<ReturnType<Checkout['parseWebhook']>>) {
     const provider = this.checkout.info.provider;
     return inTx(this.pool, async (tx) => {
       const job = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE payment_reference = $1 FOR UPDATE', [paid.reference])).rows[0];
@@ -963,7 +1011,10 @@ export class DispatchService {
         throw e;
       }
       await this.event(tx, job.id, 'accepted', riderId, r.last_lat !== null ? { lat: r.last_lat, lng: r.last_lng! } : null, {});
-      return { reference, status: 'accepted' };
+      return { reference, status: 'accepted', customerId: job.customer_id, riderName: (await tx.query<{ full_name: string | null }>('SELECT full_name FROM person WHERE id = $1', [riderId])).rows[0]?.full_name ?? 'A rider' };
+    }).then(({ customerId, riderName, ...r }) => {
+      this.push(customerId, 'push_job_accepted', { reference, rider: riderName });
+      return r;
     });
   }
 
@@ -993,6 +1044,7 @@ export class DispatchService {
       await this.event(tx, job.id, 'picked_up', riderId, at, { fromPickupM: Math.round(haversineMeters(at, { lat: job.pickup_lat, lng: job.pickup_lng })) });
     });
     await this.messaging.send('sms', job.recipient_phone, 'dispatch_delivery_code', { reference, code: this.code(job.id, 'delivery') });
+    this.push(job.customer_id, 'push_job_picked_up', { reference });
     return { reference, status: 'picked_up' };
   }
 
@@ -1051,6 +1103,9 @@ export class DispatchService {
         collectCashKobo: locked.payment_method === 'cash' ? fare.toString() : '0',
         flaggedFarFromDropoff: offBy > DROPOFF_FLAG_METERS,
       };
+    }).then((r) => {
+      this.push(job.customer_id, 'push_job_delivered', { reference });
+      return r;
     });
   }
 

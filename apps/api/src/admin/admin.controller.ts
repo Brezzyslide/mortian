@@ -1,3 +1,4 @@
+import { unwrap } from '../notifications/push.js';
 import { Controller, Get, Inject, NotFoundException, Query } from '@nestjs/common';
 import pg from 'pg';
 import { SandboxMessaging, type Messaging } from '@project/adapters';
@@ -33,8 +34,8 @@ export class AdminController {
   @StaffRoles('manager')
   @Get('sandbox/messages')
   sandboxMessages(@Query('to') to?: string) {
-    if (!(this.messaging instanceof SandboxMessaging)) throw new NotFoundException();
-    const list = this.messaging.sent.filter((m) => !to || m.to === to).slice(-50).reverse();
+    if (!(unwrap(this.messaging) instanceof SandboxMessaging)) throw new NotFoundException();
+    const list = (unwrap(this.messaging) as SandboxMessaging).sent.filter((m) => !to || m.to === to).slice(-50).reverse();
     return { mode: 'sandbox', messages: list };
   }
 }

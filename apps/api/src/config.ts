@@ -41,6 +41,14 @@ const schema = z
     AUTH_OTP_PEPPER: keyMaterial(32),
     AUTH_FIELD_KEY: aesKey,
     MESSAGING_PROVIDER: z.enum(['sandbox']).default('sandbox'),
+    /**
+     * Web Push (VAPID, RFC 8292). Without both keys, push messages are only recorded (sandbox inbox).
+     * Generate a pair with \`npx web-push generate-vapid-keys\`; the private key is a secret.
+     */
+    VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/).optional(),
+    VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/).optional(),
+    /** Contact the push services can reach (mailto: or https:). */
+    VAPID_SUBJECT: z.string().regex(/^(mailto:|https:\/\/)/).default('mailto:support@example.com'),
     COLLECTIONS_PROVIDER: z.enum(['sandbox']).default('sandbox'),
     COLLECTIONS_WEBHOOK_SECRET: z.string().min(16),
     /** Absolute URL of the signing page; signer links are this plus #token. */

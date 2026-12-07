@@ -24,6 +24,7 @@ import { DispatchService, OfficeCashCountService, OfficeCashService, PayoutServi
 import { ArrearsService, AssetService, CollectionsService, CustomerDocumentService, LendingService, SchoolFeeService } from '@project/finance';
 import { IdentityService, StaffAdminService } from '@project/identity';
 import { APP_CONFIG, type AppConfig } from './config.js';
+import { PushMessaging, vapidSender } from './notifications/push.js';
 import { createPool } from './db.js';
 
 export const PG_POOL = Symbol('PG_POOL');
@@ -72,7 +73,14 @@ export class InfraModule implements OnApplicationShutdown {
     const pool = overrides.pool ?? createPool(config);
     const clock = overrides.clock ?? new TestClock(config.TEST_CLOCK_FILE ?? null);
     const now = () => clock.now();
-    const messaging = overrides.messaging ?? createMessaging(config);
+    // Push goes out over Web Push when VAPID keys are configured; it is always recorded by the inner provider.
+    const messaging =
+      overrides.messaging ??
+      new PushMessaging(
+        createMessaging(config),
+        pool,
+        config.VAPID_PUBLIC_KEY && config.VAPID_PRIVATE_KEY ? vapidSender(config.VAPID_PUBLIC_KEY, config.VAPID_PRIVATE_KEY, config.VAPID_SUBJECT) : null,
+      );
     const collections = overrides.collections ?? new SandboxCollections(config.COLLECTIONS_WEBHOOK_SECRET);
     // Paystack signs every webhook with the one secret key, so checkout shares the collections secret.
     const checkout = overrides.checkout ?? new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET);
@@ -117,7 +125,7 @@ export class InfraModule implements OnApplicationShutdown {
           }),
         },
         { provide: StaffAdminService, useValue: new StaffAdminService(pool) },
-        { provide: CollectionsService, useValue: new CollectionsService(pool, collections) },
+        { provide: CollectionsService, useValue: new CollectionsService(pool, collections, messaging) },
         { provide: LendingService, useValue: lending },
         { provide: DOCUMENTS, useValue: documents },
         { provide: KYC_DOCUMENTS, useValue: kycDocuments },
