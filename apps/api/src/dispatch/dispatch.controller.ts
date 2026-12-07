@@ -247,6 +247,21 @@ export class DispatchController {
     return this.svc.recordOfficeCash(parseBody(z.uuid(), personId), auth.sub, b.amountKobo, b.receiptNumber);
   }
 
+  /** Buy and deliver: the delivery booked for an account (pickup code included for staff). */
+  @StaffRoles('dispatch_ops', 'manager', 'underwriter', 'finance')
+  @Get('admin/lending/accounts/:accountRef/delivery')
+  async companyDelivery(@Param('accountRef') accountRef: string) {
+    return { delivery: await this.svc.companyDeliveryFor(parseBody(z.string().regex(/^FA-\d{6,}$/), accountRef)) };
+  }
+
+  @StaffRoles('dispatch_ops', 'manager')
+  @Post('admin/lending/accounts/:accountRef/delivery')
+  @HttpCode(201)
+  async bookCompanyDelivery(@Param('accountRef') accountRef: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(z.object({ pickup: Place, dropoff: Place }), body);
+    return { delivery: await this.svc.bookCompanyDelivery(auth.sub, parseBody(z.string().regex(/^FA-\d{6,}$/), accountRef), b.pickup, b.dropoff) };
+  }
+
   @StaffRoles('dispatch_ops', 'manager', 'finance')
   @Get('admin/dispatch/jobs')
   async jobs(@Query('status') status?: string) {

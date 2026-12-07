@@ -16,7 +16,7 @@ export interface Rider {
 }
 interface OfferedJob {
   reference: string;
-  paymentMethod: 'cash' | 'in_app';
+  paymentMethod: 'cash' | 'in_app' | 'company';
   fareKobo: string;
   earningKobo: string;
   pickupAddress: string;
@@ -27,7 +27,7 @@ interface OfferedJob {
 interface CurrentJob {
   reference: string;
   status: 'accepted' | 'picked_up';
-  paymentMethod: 'cash' | 'in_app';
+  paymentMethod: 'cash' | 'in_app' | 'company';
   fareKobo: string;
   earningKobo: string;
   pickupAddress: string;
@@ -224,7 +224,7 @@ function Offers({ offers, onAccepted }: { offers: { jobs: OfferedJob[]; cashBloc
         <div key={j.reference} className="job">
           <div className="row">
             <Figure amount={j.earningKobo} className="figure small-figure" />
-            <span className={`badge ${j.paymentMethod === 'cash' ? 'warn' : 'neutral'}`}>{j.paymentMethod === 'cash' ? 'Cash' : 'Paid in app'}</span>
+            <span className={`badge ${j.paymentMethod === 'cash' ? 'warn' : 'neutral'}`}>{j.paymentMethod === 'cash' ? 'Cash' : 'Prepaid'}</span>
           </div>
           <div className="small">From {j.pickupAddress}</div>
           <div className="small">To {j.dropoffAddress}</div>

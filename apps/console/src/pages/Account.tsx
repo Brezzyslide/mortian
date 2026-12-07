@@ -9,6 +9,7 @@ import { AssetPanel } from './Assets';
 import { DocumentsPanel } from './DocumentsPanel';
 import { NoticesPanel } from './NoticesPanel';
 import { SchoolPanel } from './SchoolPanel';
+import { CompanyDeliveryPanel } from './CompanyDeliveryPanel';
 import { ContractsPanel, GuarantorsPanel } from './ContractPanels';
 
 export interface Statement {
@@ -110,6 +111,7 @@ export function Account() {
           {st.status === 'applied' && can('underwriter') && <ApproveForm st={st} onDone={reload} />}
           {['applied', 'approved', 'contracted'].includes(st.status) && <GuarantorsPanel reference={reference} status={st.status} />}
           {st.status !== 'applied' && <ContractsPanel reference={reference} status={st.status} onChanged={reload} />}
+          {st.productCode === 'purchase_and_deliver' && <CompanyDeliveryPanel reference={reference} status={st.status} />}
           {st.productCode === 'school_fee_financing' ? (
             <SchoolPanel reference={reference} status={st.status} />
           ) : (
