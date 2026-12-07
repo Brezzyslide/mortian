@@ -197,3 +197,14 @@ button.card-pic .picture { margin-bottom: 8px; }
 .soon-item { display: flex; flex-direction: column; gap: 2px; padding: 14px 0; border-top: 1px solid var(--hairline); }
 .soon-item .offer-name { font-size: 18px; color: var(--muted); }
 .soon-item .offer-text { font-size: 14px; }
+
+/* A checkbox with its wording beside it (consent). */
+label.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+label.check input {
+  width: auto;
+  margin-top: 3px;
+}

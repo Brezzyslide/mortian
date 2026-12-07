@@ -2,10 +2,11 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, HttpCode,
 import { z } from 'zod';
 import pg from 'pg';
 import { PRODUCT_INFO } from '@project/domain';
-import { CollectionsService, LendingService } from '@project/finance';
+import { BvnService, CollectionsError, CollectionsService, LendingService, type RepaymentAccountState } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
 import { Auth, Public } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
+import { APP_CONFIG, type AppConfig } from '../config.js';
 import { PG_POOL } from '../infra.module.js';
 
 const ApplyBody = z.object({
@@ -61,6 +62,8 @@ export class MeAccountsController {
     @Inject(LendingService) private readonly lending: LendingService,
     @Inject(CollectionsService) private readonly collections: CollectionsService,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject(BvnService) private readonly bvn: BvnService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /** Products a customer can apply for right now. */
@@ -110,6 +113,9 @@ export class MeAccountsController {
     const person = await this.pool.query<{ full_name: string | null }>('SELECT full_name FROM person WHERE id = $1', [auth.sub]);
     const fullName = person.rows[0]?.full_name;
     if (!fullName) throw new ConflictException({ error: 'profile_incomplete', message: 'Add your full name before applying.' });
+    if ((this.config.REQUIRE_BVN || this.collections.needsBvn) && !(await this.bvn.summary(auth.sub))) {
+      throw new ConflictException({ error: 'bvn_required', message: 'Add your BVN and bank account before applying.' });
+    }
     // One open application per product; a person-level advisory lock closes the double-tap race.
     const client = await this.pool.connect();
     let fa: { id: string; reference: string };
@@ -132,12 +138,9 @@ export class MeAccountsController {
     } finally {
       client.release();
     }
-    const va = await this.collections.provisionVirtualAccount(fa.id, fullName);
-    return {
-      reference: fa.reference,
-      status: 'applied',
-      repaymentAccount: { accountNumber: va.accountNumber, bankName: va.bankName },
-    };
+    // The application stands even if the provider is slow or down: the account view asks again.
+    const st = await this.collections.openRepaymentAccount(fa.id, fullName).catch((): RepaymentAccountState => ({ status: 'none' }));
+    return { reference: fa.reference, status: 'applied', ...repaymentView(st) };
   }
 
   /** Withdraws an application that has not been approved yet. */
@@ -195,10 +198,7 @@ export class MeAccountsController {
     // Same 404 whether the account does not exist or belongs to someone else.
     if (!rows[0]) throw new NotFoundException();
     const statement = await this.lending.statement(rows[0].id);
-    const va = await this.pool.query<{ account_number: string; bank_name: string }>(
-      'SELECT account_number, bank_name FROM virtual_account WHERE finance_account_id = $1',
-      [rows[0].id],
-    );
+    const repayment = await this.repaymentState(rows[0].id, statement.status);
     // The unit they hold (or held): enough to recognise it, nothing internal like cost or location.
     const asset = await this.pool.query<{ kind: string; make: string; model: string; year: number | null; identifier: string; id_kind: string; plate_number: string | null }>(
       `SELECT kind, make, model, year, identifier, id_kind, plate_number FROM asset WHERE finance_account_id = $1`,
@@ -215,8 +215,48 @@ export class MeAccountsController {
       ...statement,
       productCode: rows[0].product_code,
       school: sc ? { schoolName: sc.school_name, studentName: sc.student_name, termLabel: sc.term_label, paidOn: sc.paid_at ? sc.paid_at.toISOString().slice(0, 10) : null } : null,
-      repaymentAccount: va.rows[0] ? { accountNumber: va.rows[0].account_number, bankName: va.rows[0].bank_name } : null,
+      ...repaymentView(repayment),
       asset: a ? { kind: a.kind, description: [a.make, a.model, a.year].filter(Boolean).join(' '), idKind: a.id_kind, identifier: a.identifier, plateNumber: a.plate_number } : null,
     };
   }
+
+  /** Where the repayment account stands; opens or re-checks it on the way when it is not ready. */
+  private async repaymentState(financeAccountId: string, status: string): Promise<RepaymentAccountState> {
+    const st = await this.collections.repaymentAccount(financeAccountId);
+    if (FINISHED.has(status)) return st;
+    try {
+      if (st.status === 'none') return await this.collections.openRepaymentAccount(financeAccountId);
+      if (st.status === 'setting_up') return await this.collections.refreshRepaymentAccount(financeAccountId);
+    } catch (e) {
+      if (e instanceof CollectionsError && e.code === 'bvn_required') return { status: 'failed', reason: 'Add your BVN and bank account in Profile, then try again.' };
+      // Provider down: show it as still being set up; the next view asks again.
+    }
+    return st.status === 'none' ? { status: 'setting_up' } : st;
+  }
+
+  /** After the provider refused (wrong BVN, account not linked to it), once the details are fixed. */
+  @Post('accounts/:reference/repayment-account/retry')
+  @HttpCode(200)
+  async retryRepaymentAccount(@Param('reference') reference: string, @Auth() auth: AccessClaims) {
+    if (auth.kind !== 'customer') throw new ForbiddenException();
+    const { rows } = await this.pool.query<{ id: string }>('SELECT id FROM finance_account WHERE reference = $1 AND person_id = $2', [reference, auth.sub]);
+    if (!rows[0]) throw new NotFoundException();
+    try {
+      return repaymentView(await this.collections.retryRepaymentAccount(rows[0].id));
+    } catch (e) {
+      if (e instanceof CollectionsError) throw new ConflictException({ error: e.code, message: e.message });
+      throw e;
+    }
+  }
+}
+
+const FINISHED = new Set(['declined', 'withdrawn', 'settled', 'title_transferred', 'closed_recovered', 'written_off']);
+
+/** What the customer sees: the number once open, otherwise where it stands (and why, if it failed). */
+function repaymentView(st: RepaymentAccountState) {
+  return {
+    repaymentAccount: st.status === 'active' ? { accountNumber: st.account.accountNumber, bankName: st.account.bankName } : null,
+    repaymentAccountStatus: st.status === 'none' ? 'setting_up' : st.status,
+    repaymentAccountProblem: st.status === 'failed' ? st.reason : null,
+  };
 }

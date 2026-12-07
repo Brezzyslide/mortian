@@ -8,3 +8,4 @@ export * from './assets.js';
 export * from './documents.js';
 export * from './school-fees.js';
 export * from './apr.js';
+export * from './bvn.js';

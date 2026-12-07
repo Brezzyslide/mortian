@@ -12,6 +12,13 @@ export interface StageSettings {
   readonly desiredCount: number;
   readonly maxCount: number;
   readonly logRetentionDays: number;
+  /**
+   * Checkout and rider payouts. 'paystack' needs the PaystackSecretKey secret set to the real key
+   * first (sk_test_… for staging, sk_live_… for production); see docs/payments.md.
+   */
+  readonly paymentsProvider: 'sandbox' | 'paystack';
+  /** Loan repayment accounts. 'paystack' needs the same secret, and Paystack's go-live for dedicated accounts. */
+  readonly collectionsProvider: 'sandbox' | 'paystack';
 }
 
 export const STAGES: Record<'staging' | 'prod', StageSettings> = {
@@ -28,6 +35,8 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     desiredCount: 1,
     maxCount: 2,
     logRetentionDays: 30,
+    paymentsProvider: 'sandbox',
+    collectionsProvider: 'sandbox',
   },
   prod: {
     stage: 'prod',
@@ -42,5 +51,7 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     desiredCount: 2,
     maxCount: 6,
     logRetentionDays: 365,
+    paymentsProvider: 'sandbox',
+    collectionsProvider: 'sandbox',
   },
 };

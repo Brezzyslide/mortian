@@ -4,6 +4,7 @@ import {
   AccountNotFoundError,
   InvalidWebhookPayloadError,
   InvalidWebhookSignatureError,
+  TransferOutcomeUnknownError,
   type Bank,
   type Payouts,
   type TransferOutcome,
@@ -33,8 +34,17 @@ export class SandboxPayouts implements Payouts {
   readonly transfers: { reference: string; amount: Kobo; recipientCode: string; reason: string; providerTransferId: string }[] = [];
   /** Set to make the next transfer call fail synchronously (provider down, insufficient balance). */
   failNextTransfer: string | null = null;
+  /** Set to make the next transfer go through but its answer get lost (timeout). */
+  loseNextAnswer = false;
 
-  constructor(private readonly webhookSecret: string) {
+  /**
+   * `anyAccountName`: for the local run only, every well-formed account resolves to this name, so
+   * forms that check a bank account can be tried without registering accounts first.
+   */
+  constructor(
+    private readonly webhookSecret: string,
+    private readonly opts: { anyAccountName?: string } = {},
+  ) {
     if (webhookSecret.length < 16) throw new Error('webhookSecret must be at least 16 characters');
   }
 
@@ -51,7 +61,7 @@ export class SandboxPayouts implements Payouts {
   }
 
   async resolveAccount(bankCode: string, accountNumber: string): Promise<{ accountName: string }> {
-    const name = this.accounts.get(`${bankCode}:${accountNumber}`);
+    const name = this.accounts.get(`${bankCode}:${accountNumber}`) ?? (this.opts.anyAccountName && /^[0-9]{10}$/.test(accountNumber) ? this.opts.anyAccountName : undefined);
     if (!name) throw new AccountNotFoundError();
     return { accountName: name };
   }
@@ -68,6 +78,10 @@ export class SandboxPayouts implements Payouts {
     }
     const providerTransferId = `SBX_TRF_${randomUUID()}`;
     this.transfers.push({ ...input, providerTransferId });
+    if (this.loseNextAnswer) {
+      this.loseNextAnswer = false;
+      throw new TransferOutcomeUnknownError('sandbox: no answer from the provider');
+    }
     return { providerTransferId };
   }
 

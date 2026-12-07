@@ -46,7 +46,19 @@ describe('SandboxCollections.parseWebhook', () => {
   });
 
   it('issues sandbox account numbers in the 99 range', async () => {
-    const va = await adapter.createVirtualAccount('fa-1');
+    const r = await adapter.createVirtualAccount('FA-000001', { fullName: 'Test', phone: null, bvn: null });
+    if (r.status !== 'active') throw new Error('sandbox opens at once');
+    const va = r.account;
     expect(va.accountNumber).toMatch(/^99\d{8}$/);
+  });
+
+});
+
+describe('sandbox payouts on the local run', () => {
+  it('resolves any well-formed account only when asked to', async () => {
+    const { SandboxPayouts } = await import('./payouts.js');
+    await expect(new SandboxPayouts('sandbox-secret-12345').resolveAccount('999', '0123456789')).rejects.toThrow();
+    expect(await new SandboxPayouts('sandbox-secret-12345', { anyAccountName: 'SANDBOX ACCOUNT HOLDER' }).resolveAccount('999', '0123456789')).toEqual({ accountName: 'SANDBOX ACCOUNT HOLDER' });
+    await expect(new SandboxPayouts('sandbox-secret-12345', { anyAccountName: 'X' }).resolveAccount('999', '123')).rejects.toThrow();
   });
 });

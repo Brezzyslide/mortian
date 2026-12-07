@@ -11,7 +11,7 @@ Integrated asset finance, dispatch and in-app contract execution platform. Launc
 ```
 apps/
   api/        NestJS API (modular monolith) + worker entrypoint
-  rider/      Expo rider app (Android first) — Phase 2
+  mobile/     Android and iOS apps: the customer/rider app (apps/web) in a Capacitor shell
   web/        customer app (React + Vite), served at /app/
   console/    staff console (React + Vite), served at /console/
   sign/       signer / guarantor web flow (React + Vite), served at /sign/
@@ -43,7 +43,7 @@ pnpm synth        # CDK synth, no AWS credentials needed
 
 ## Status
 
-Phase 1 money engine and AWS stacks; Phase 2 contracts, signing and the customer app (`docs/customer-app.md`). See `docs/integrations.md` for what is live, simulated or blocked. Nothing in this repo talks to a real provider yet.
+Phase 1 money engine and AWS stacks; Phase 2 contracts, signing and the customer app (`docs/customer-app.md`). See `docs/integrations.md` for what is live, simulated or blocked. Paystack checkout, payouts and loan repayment accounts are built (`docs/paystack.md`) and stay off until keys are set; everything else is simulated.
 
 ## Run it on your computer
 

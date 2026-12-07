@@ -40,6 +40,7 @@ Codes are derived from the job id with a secret key, never stored; the customer 
 | Refund confirmed by the provider | Dr `dsp:refund_payable:<job>` / Cr `dsp:clearing:<provider>` |
 | Rider pays commission owed by link | Dr `dsp:clearing:<provider>` / Cr `dsp:rider:<R-ref>` |
 | Rider hands in cash at the office | Dr `dsp:cash:office` / Cr `dsp:rider:<R-ref>` (`dsp:cash:office` is cash held until finance banks it) |
+| Company-booked delivery (buy and deliver) delivered | Dr `dsp:receivable:company_deliveries` (fare) / Cr `dsp:rider:<R-ref>` (fare − commission) / Cr `dsp:income:commission` |
 | Finance banks office cash | Dr `dsp:bank:office_deposits` / Cr `dsp:cash:office`, against the deposit slip |
 | Approved count shortage | Dr `dsp:expense:cash_shortage` / Cr `dsp:cash:office` |
 | Approved count overage | Dr `dsp:cash:office` / Cr `dsp:income:cash_overage` |
@@ -97,7 +98,6 @@ Billable Google calls per booking: two map loads, one reverse geocode per pin, a
 
 ## Not yet built
 
-- **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
 
 `GET /v1/rider/earnings` also returns `today` and `thisWeek` (`{ earnedKobo, trips }`): fare less commission on jobs delivered that Lagos day, and since Monday (Lagos). Cash and in-app jobs both count; these are figures for the rider, not ledger balances.
@@ -124,3 +124,17 @@ Console → **Office cash** (finance, manager).
 - **A difference** needs a reason and waits for a manager. Only one count with a difference can be open at a time.
 - **A manager who did not count** approves it, which posts the shortage or overage (idempotency key `office-cash-count:<reference>`, so a retry posts once), or rejects it with a note, which posts nothing and asks for a recount.
 - A decided count is final (database trigger); counts cannot be deleted. Shortages are expensed, not charged to anyone: deciding who pays is a staff matter outside the ledger.
+
+## Buy and deliver
+
+When a buy-and-deliver account has started, a manager books the delivery of the item from the account page (Console → account → **Delivery to the customer**). They enter the supplier and customer addresses, with coordinates pasted from Google Maps.
+
+- The job is `payment_method = 'company'`: the company pays the fare, so no cash changes hands and riders with cash debt still see it ("Prepaid").
+- The customer is the recipient. It appears among their parcels with the delivery code; they can't cancel it. Staff hold the pickup code and give it to the rider at the supplier.
+- At delivery the fare is owed to the dispatch book by the company (`dsp:receivable:company_deliveries`). Finance settles it between the books; one entry never crosses books.
+- One live delivery per account. Staff can cancel and book again.
+
+| Method | Path | Roles |
+| --- | --- | --- |
+| GET | `/v1/admin/lending/accounts/:ref/delivery` | dispatch_ops, manager, underwriter, finance |
+| POST | `/v1/admin/lending/accounts/:ref/delivery` | dispatch_ops, manager |

@@ -24,6 +24,7 @@ const config = loadConfig({
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-products-secret',
+  REQUIRE_BVN: 'false', // BVN at application is covered in bvn.e2e
   SIGNING_BASE_URL: 'https://app.test/sign/',
 });
 const as = (who: string) => ({ Authorization: `Bearer ${tokens[who]}` });
@@ -94,6 +95,22 @@ const CASES = [
   { product: 'purchase_and_deliver', priceKobo: '30000000', asset: { kind: 'other', make: 'LG', model: '43-inch TV', idKind: 'serial', identifier: 'LG43-778812', costKobo: '26000000', location: 'Supplier' } },
   { product: 'school_fee_financing', priceKobo: '35000000', asset: null },
 ] as const;
+
+describe('the phone apps', () => {
+  it('may call the API cross-origin, without credentials; other sites may not', async () => {
+    for (const origin of ['https://localhost', 'capacitor://localhost']) {
+      const pre = await http.options('/v1/products').set('Origin', origin).set('Access-Control-Request-Method', 'POST').set('Access-Control-Request-Headers', 'authorization,content-type');
+      expect(pre.status).toBe(204);
+      expect(pre.headers['access-control-allow-origin']).toBe(origin);
+      expect(pre.headers['access-control-allow-credentials']).toBeUndefined();
+      expect(pre.headers['access-control-allow-headers']).toBe('authorization,content-type');
+    }
+    const got = await http.get('/v1/products').set('Origin', 'https://localhost').expect(200);
+    expect(got.headers['access-control-allow-origin']).toBe('https://localhost');
+    const evil = await http.get('/v1/products').set('Origin', 'https://evil.example').expect(200);
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+  });
+});
 
 describe('switching a product live', () => {
   it('is refused without pricing tiers, then without an approved agreement', async () => {

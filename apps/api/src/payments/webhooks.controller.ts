@@ -33,6 +33,45 @@ export class WebhooksController {
     @Inject(PayoutService) private readonly payouts: PayoutService,
   ) {}
 
+  /**
+   * Paystack sends every event to one URL. Each handler verifies the signature and ignores events
+   * that are not its own: transfers into repayment accounts (dedicated_nuban) and account-opening
+   * events to collections, transfers out to payouts, other charges and refunds to checkout.
+   */
+  @Public()
+  @Post('paystack')
+  @HttpCode(200)
+  async receivePaystack(@Req() req: RawBodyRequest<Request>) {
+    const payments = this.checkout.info.provider === 'paystack' && this.payoutsProvider.info.provider === 'paystack';
+    const repayments = this.collections.info.provider === 'paystack';
+    if (!payments && !repayments) throw new NotFoundException();
+    if (!req.rawBody) throw new BadRequestException();
+    try {
+      if (repayments) {
+        // Money into a loan's repayment account, then events about opening those accounts.
+        const paid = await this.service.ingestWebhook(req.rawBody, req.headers);
+        if (paid.outcome !== 'ignored') {
+          await applyAfterPayment(this.lending, paid);
+          return { received: true, outcome: paid.outcome };
+        }
+        const opened = await this.service.accountWebhook(req.rawBody, req.headers);
+        if (opened.outcome !== 'ignored') return { received: true, outcome: opened.outcome };
+      }
+      if (!payments) return { received: true, outcome: 'ignored' };
+      const payout = await this.payouts.transferOutcome(req.rawBody, req.headers);
+      if (payout.outcome !== 'ignored') return { received: true, outcome: payout.outcome };
+      const charge = await this.dispatch.paymentReceived(req.rawBody, req.headers);
+      return { received: true, outcome: charge.outcome };
+    } catch (err) {
+      if (err instanceof InvalidWebhookSignatureError) {
+        this.log.warn(`Rejected paystack webhook with bad signature from ${req.ip}`);
+        throw new UnauthorizedException();
+      }
+      if (err instanceof InvalidWebhookPayloadError) throw new BadRequestException(err.message);
+      throw err;
+    }
+  }
+
   /** Transfer outcomes for rider payouts. Same rules: verify, then exactly once. */
   @Public()
   @Post('payouts/:provider')

@@ -101,7 +101,7 @@ describe('database', () => {
 
   it('every application secret is generated, none is written into the template', () => {
     const s = prod.data.findResources('AWS::SecretsManager::Secret');
-    expect(Object.keys(s).length).toBe(5); // 4 app secrets + the RDS credentials
+    expect(Object.keys(s).length).toBe(6); // 5 app secrets (Paystack's is a placeholder until pasted in) + the RDS credentials
     for (const r of Object.values(s)) {
       const props = (r as { Properties: Record<string, unknown> }).Properties;
       expect(props['GenerateSecretString']).toBeDefined();
@@ -133,6 +133,29 @@ describe('application', () => {
       expect(c.ReadonlyRootFilesystem).toBe(true);
     }
   });
+
+  it('the Paystack key reaches the API only as a secret, and only once the stage switches to Paystack', () => {
+    const container = (t: ReturnType<typeof build>['app']) =>
+      (Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as {
+        Properties: { ContainerDefinitions: { Environment?: { Name: string; Value: string }[]; Secrets?: { Name: string }[] }[] };
+      }).Properties.ContainerDefinitions[0]!;
+    const sandbox = container(staging.app);
+    expect((sandbox.Secrets ?? []).map((x) => x.Name)).not.toContain('PAYSTACK_SECRET_KEY');
+    expect(sandbox.Environment).toEqual(expect.arrayContaining([{ Name: 'PAYMENTS_PROVIDER', Value: 'sandbox' }]));
+    const repayOnly = container(build({ ...STAGES.staging, collectionsProvider: 'paystack' }).app);
+    expect((repayOnly.Secrets ?? []).map((x) => x.Name)).toContain('PAYSTACK_SECRET_KEY');
+    expect(repayOnly.Environment).toEqual(expect.arrayContaining([{ Name: 'COLLECTIONS_PROVIDER', Value: 'paystack' }]));
+    const live = container(build({ ...STAGES.staging, paymentsProvider: 'paystack' }).app);
+    expect((live.Secrets ?? []).map((x) => x.Name)).toContain('PAYSTACK_SECRET_KEY');
+    expect((live.Environment ?? []).map((x) => x.Name)).not.toContain('PAYSTACK_SECRET_KEY');
+    expect(live.Environment).toEqual(
+      expect.arrayContaining([
+        { Name: 'PAYMENTS_PROVIDER', Value: 'paystack' },
+        { Name: 'PAYSTACK_CUSTOMER_EMAIL_DOMAIN', Value: 'customers.api.example.com' },
+        { Name: 'PAYSTACK_CALLBACK_BASE_URL', Value: 'https://api.example.com/app/' },
+      ]),
+    );
+  }, 120_000);
 
   it('API can write and read only the contracts prefix of the archive, and knows where signers go', () => {
     const policies = JSON.stringify(staging.app.findResources('AWS::IAM::Policy'));

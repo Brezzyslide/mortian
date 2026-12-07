@@ -11,7 +11,7 @@
  * Uses Docker for Postgres unless DATABASE_URL in .env points somewhere else.
  */
 import { execSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createECDH, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { join } from 'node:path';
@@ -89,9 +89,13 @@ function readEnv() {
 /** Settings added after a .env was first written: appended if absent, never changing existing lines. */
 function addMissingEnv() {
   const have = readEnv();
+  // Web Push keys (VAPID, P-256): the public key goes to browsers, the private key signs pushes.
+  const vapid = createECDH('prime256v1');
+  vapid.generateKeys();
   const extra = {
     LOCAL_DOCUMENTS_DIR: join(root, '.local-data', 'documents'),
     TEST_CLOCK_FILE: join(root, '.local-data', 'test-clock.json'),
+    ...(have.VAPID_PUBLIC_KEY ? {} : { VAPID_PUBLIC_KEY: vapid.getPublicKey('base64url'), VAPID_PRIVATE_KEY: vapid.getPrivateKey('base64url') }),
   };
   const add = Object.entries(extra).filter(([k]) => !(k in have));
   if (!add.length) return;
@@ -203,8 +207,9 @@ async function setup() {
 }
 
 function start() {
+  if (!readEnv().DATABASE_URL) fail('No .env yet. Run:  pnpm local:setup');
+  addMissingEnv();
   const env = readEnv();
-  if (!env.DATABASE_URL) fail('No .env yet. Run:  pnpm local:setup');
   if (usesDocker(env)) {
     if (!has('docker info')) fail('Docker is not running. Start Docker Desktop and run this again.');
     run(`${compose()} up -d db`);

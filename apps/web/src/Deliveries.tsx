@@ -6,7 +6,7 @@ import { CopyButton, ErrorBox, naira, useAction } from './ui';
 export interface Delivery {
   reference: string;
   status: 'awaiting_payment' | 'searching' | 'accepted' | 'picked_up' | 'delivered' | 'cancelled';
-  paymentMethod: 'cash' | 'in_app';
+  paymentMethod: 'cash' | 'in_app' | 'company';
   fareKobo: string;
   pickupAddress: string;
   dropoffAddress: string;
@@ -217,7 +217,7 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
   }, [d?.status, reference]);
 
   const s = d ? DELIVERY_STATUS[d.status] : null;
-  const canCancel = d && ['awaiting_payment', 'searching', 'accepted'].includes(d.status);
+  const canCancel = d && d.paymentMethod !== 'company' && ['awaiting_payment', 'searching', 'accepted'].includes(d.status);
 
   return (
     <section>
@@ -274,7 +274,11 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
           )}
           {d.deliveryCode && d.status !== 'awaiting_payment' && (
             <div className="panel">
-              <div className="small muted">Delivery code: we texted it to {d.recipient.phone}. The recipient gives it to the rider on arrival.</div>
+              <div className="small muted">
+                {d.paymentMethod === 'company'
+                  ? 'We bought this for you and are delivering it. Give this code to the rider when it arrives, not before.'
+                  : `Delivery code: we texted it to ${d.recipient.phone}. The recipient gives it to the rider on arrival.`}
+              </div>
               <strong className="code">{d.deliveryCode}</strong>
             </div>
           )}
@@ -304,7 +308,7 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
             </div>
             <div>
               <span className="muted">Price </span>
-              {naira(d.fareKobo)} · {d.paymentMethod === 'cash' ? 'cash to the rider at pickup' : 'paid in the app'} · about {km(d.distanceMeters)}
+              {naira(d.fareKobo)} · {d.paymentMethod === 'cash' ? 'cash to the rider at pickup' : d.paymentMethod === 'company' ? 'delivery paid by us' : 'paid in the app'} · about {km(d.distanceMeters)}
             </div>
           </div>
 

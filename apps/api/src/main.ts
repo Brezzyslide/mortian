@@ -14,6 +14,14 @@ export async function createApp(config = loadConfig(), overrides: Parameters<typ
   app.setGlobalPrefix('v1');
   app.set('trust proxy', 1); // behind the AWS load balancer: req.ip is the client, not the ALB
   app.disable('x-powered-by');
+  // The phone apps load the customer app from inside the app, so their requests are cross-origin.
+  app.enableCors({
+    origin: config.NATIVE_APP_ORIGINS,
+    credentials: false,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowedHeaders: ['authorization', 'content-type'],
+    maxAge: 600,
+  });
   app.useBodyParser('json', { limit: '100kb' });
   // Customer document uploads only (the type is checked again from the bytes).
   app.useBodyParser('raw', { type: ['image/jpeg', 'image/png', 'application/pdf'], limit: '8mb' });

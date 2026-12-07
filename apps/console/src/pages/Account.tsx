@@ -9,12 +9,21 @@ import { AssetPanel } from './Assets';
 import { DocumentsPanel } from './DocumentsPanel';
 import { NoticesPanel } from './NoticesPanel';
 import { SchoolPanel } from './SchoolPanel';
+import { CompanyDeliveryPanel } from './CompanyDeliveryPanel';
 import { ContractsPanel, GuarantorsPanel } from './ContractPanels';
 
 export interface Statement {
   reference: string;
   productCode: string;
-  customer: { phone: string | null; fullName: string | null };
+  customer: {
+    phone: string | null;
+    fullName: string | null;
+    /** Last four digits only: the API never sends the full BVN. */
+    bvn?: { bvnLast4: string; bankName: string; accountLast4: string; accountName: string | null; consentedAt: string } | null;
+  };
+  repaymentAccount?: { accountNumber: string; bankName: string } | null;
+  repaymentAccountStatus?: 'active' | 'setting_up' | 'failed' | 'none';
+  repaymentAccountProblem?: string | null;
   status: string;
   tier: string | null;
   isPlaceholderTerms: boolean;
@@ -65,6 +74,19 @@ export function Account() {
             {st.customer.fullName ?? 'Customer'} · {st.customer.phone} · {st.productCode.replace(/_/g, ' ')}
             {st.tier && ` · tier ${st.tier}`}
           </p>
+          <p className="muted">
+            {st.customer.bvn
+              ? `BVN ending ${st.customer.bvn.bvnLast4} · ${st.customer.bvn.bankName} ******${st.customer.bvn.accountLast4}${st.customer.bvn.accountName ? ` (${st.customer.bvn.accountName})` : ''}`
+              : 'No BVN on file'}
+            {' · '}
+            {st.repaymentAccount
+              ? `Repayment account ${st.repaymentAccount.accountNumber} (${st.repaymentAccount.bankName})`
+              : st.repaymentAccountStatus === 'failed'
+                ? `Repayment account failed: ${st.repaymentAccountProblem ?? ''}`
+                : st.repaymentAccountStatus === 'setting_up'
+                  ? 'Repayment account being opened'
+                  : 'No repayment account'}
+          </p>
           {st.isPlaceholderTerms && <Notice>Approved on placeholder tier terms. Replace tiers with real pricing before launch.</Notice>}
 
           <div className="grid">
@@ -110,6 +132,7 @@ export function Account() {
           {st.status === 'applied' && can('underwriter') && <ApproveForm st={st} onDone={reload} />}
           {['applied', 'approved', 'contracted'].includes(st.status) && <GuarantorsPanel reference={reference} status={st.status} />}
           {st.status !== 'applied' && <ContractsPanel reference={reference} status={st.status} onChanged={reload} />}
+          {st.productCode === 'purchase_and_deliver' && <CompanyDeliveryPanel reference={reference} status={st.status} />}
           {st.productCode === 'school_fee_financing' ? (
             <SchoolPanel reference={reference} status={st.status} />
           ) : (

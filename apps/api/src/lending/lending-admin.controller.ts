@@ -24,6 +24,8 @@ import {
   NUMERIC_TERMS,
   type FinanceProductCode,
   type TierConfig,
+  BvnService,
+  CollectionsService,
 } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
@@ -74,6 +76,8 @@ export class LendingAdminController {
   constructor(
     @Inject(LendingService) private readonly lending: LendingService,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject(CollectionsService) private readonly collections: CollectionsService,
+    @Inject(BvnService) private readonly bvn: BvnService,
   ) {}
 
   private async accountId(reference: string): Promise<string> {
@@ -198,12 +202,20 @@ export class LendingAdminController {
   @Get('accounts/:reference')
   async account(@Param('reference') reference: string) {
     const id = await this.accountId(reference);
-    const { rows } = await this.pool.query<{ product_code: string; phone: string | null; full_name: string | null }>(
-      `SELECT f.product_code, p.phone, p.full_name FROM finance_account f JOIN person p ON p.id = f.person_id WHERE f.id = $1`,
+    const { rows } = await this.pool.query<{ product_code: string; phone: string | null; full_name: string | null; person_id: string }>(
+      `SELECT f.product_code, p.phone, p.full_name, f.person_id FROM finance_account f JOIN person p ON p.id = f.person_id WHERE f.id = $1`,
       [id],
     );
     const statement = await this.lending.statement(id).catch(http);
-    return { ...statement, productCode: rows[0]!.product_code, customer: { phone: rows[0]!.phone, fullName: rows[0]!.full_name } };
+    const repayment = await this.collections.repaymentAccount(id);
+    return {
+      ...statement,
+      productCode: rows[0]!.product_code,
+      customer: { phone: rows[0]!.phone, fullName: rows[0]!.full_name, bvn: await this.bvn.summary(rows[0]!.person_id) },
+      repaymentAccount: repayment.status === 'active' ? { accountNumber: repayment.account.accountNumber, bankName: repayment.account.bankName } : null,
+      repaymentAccountStatus: repayment.status,
+      repaymentAccountProblem: repayment.status === 'failed' ? repayment.reason : null,
+    };
   }
 
   /**

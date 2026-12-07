@@ -36,13 +36,46 @@ const schema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    /**
+     * Origins of the phone apps' web views (Android: https://localhost, iOS: capacitor://localhost).
+     * The API answers them cross-origin; it uses bearer tokens, never cookies, so no credentials are allowed.
+     */
+    NATIVE_APP_ORIGINS: z
+      .string()
+      .default('https://localhost,capacitor://localhost')
+      .transform((v) => v.split(',').map((o) => o.trim()).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^(https|capacitor):\/\/[a-z0-9.-]+$/, 'scheme://host, no path or port'))),
     AUTH_ISSUER: z.string().default('ownam'),
     AUTH_JWT_SECRET: keyMaterial(32),
     AUTH_OTP_PEPPER: keyMaterial(32),
     AUTH_FIELD_KEY: aesKey,
     MESSAGING_PROVIDER: z.enum(['sandbox']).default('sandbox'),
-    COLLECTIONS_PROVIDER: z.enum(['sandbox']).default('sandbox'),
+    /**
+     * Web Push (VAPID, RFC 8292). Without both keys, push messages are only recorded (sandbox inbox).
+     * Generate a pair with \`npx web-push generate-vapid-keys\`; the private key is a secret.
+     */
+    VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/).optional(),
+    VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/).optional(),
+    /** Contact the push services can reach (mailto: or https:). */
+    VAPID_SUBJECT: z.string().regex(/^(mailto:|https:\/\/)/).default('mailto:support@example.com'),
+    COLLECTIONS_PROVIDER: z.enum(['sandbox', 'paystack']).default('sandbox'),
     COLLECTIONS_WEBHOOK_SECRET: z.string().min(16),
+    /** Checkout (fares, commission owed, refunds) and rider payouts. */
+    PAYMENTS_PROVIDER: z.enum(['sandbox', 'paystack']).default('sandbox'),
+    /** sk_test_… outside production, sk_live_… in production. Signs API calls and legacy webhooks. */
+    PAYSTACK_SECRET_KEY: z.string().regex(/^sk_(test|live)_[A-Za-z0-9]+$/, 'a Paystack secret key (sk_test_… or sk_live_…)').optional(),
+    /** Paystack webhook signing secrets (whsec_…, comma-separated while rotating). Once set, Paystack-Signature is required. */
+    PAYSTACK_WEBHOOK_SECRETS: z
+      .string()
+      .default('')
+      .transform((v) => v.split(',').map((x) => x.trim()).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^whsec_[A-Za-z0-9_]+$/, 'whsec_… signing secrets'))),
+    /** Paystack needs an email per payment; customers sign in by phone. Receipts go to <phone>@<this domain>. */
+    PAYSTACK_CUSTOMER_EMAIL_DOMAIN: z.string().regex(/^(?=.{4,200}$)([a-z0-9-]+\.)+[a-z]{2,}$/, 'a domain name').optional(),
+    /** The customer app's address (https://host/app/). Paystack sends customers back here after paying. */
+    /** Bank for Paystack repayment accounts (Fetch Providers slug). Test mode always uses test-bank. */
+    PAYSTACK_DVA_BANK: z.string().regex(/^[a-z0-9-]{3,40}$/).default('titan-paystack'),
+    PAYSTACK_CALLBACK_BASE_URL: z.url().refine((u) => u.startsWith('https://') && u.endsWith('/app/'), 'https://host/app/').optional(),
     /** Absolute URL of the signing page; signer links are this plus #token. */
     SIGNING_BASE_URL: z.url().optional(),
     /** S3 bucket for executed contracts (Object Lock). Without it documents are kept in memory (dev/test only). */
@@ -55,6 +88,11 @@ const schema = z
     TEST_CLOCK_FILE: z.string().min(1).optional(),
     /** Only tests may turn this off; see LendingService. */
     REQUIRE_SIGNED_CONTRACT: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
+    /** A BVN (and its linked bank account) before any application. Only development and test may turn it off. */
+    REQUIRE_BVN: z
       .enum(['true', 'false'])
       .default('true')
       .transform((v) => v === 'true'),
@@ -99,6 +137,19 @@ const schema = z
         path: ['COLLECTIONS_PROVIDER'],
         message: 'sandbox collections is not allowed in production: no real money would be collected',
       });
+    }
+    if (c.APP_ENV !== 'test' && c.APP_ENV !== 'development' && !c.REQUIRE_BVN) {
+      ctx.addIssue({ code: 'custom', path: ['REQUIRE_BVN'], message: 'can only be false in development or test' });
+    }
+    if (c.PAYMENTS_PROVIDER === 'paystack' || c.COLLECTIONS_PROVIDER === 'paystack') {
+      if (!c.PAYSTACK_SECRET_KEY) ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'required when a provider is paystack' });
+      if (!c.PAYSTACK_CUSTOMER_EMAIL_DOMAIN) ctx.addIssue({ code: 'custom', path: ['PAYSTACK_CUSTOMER_EMAIL_DOMAIN'], message: 'required when a provider is paystack' });
+    }
+    if (c.PAYSTACK_SECRET_KEY?.startsWith('sk_live_') && c.APP_ENV !== 'production') {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'a live Paystack key moves real money: only production may use it' });
+    }
+    if (c.PAYSTACK_SECRET_KEY?.startsWith('sk_test_') && c.APP_ENV === 'production') {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'production needs the live key (sk_live_…)' });
     }
     if (c.APP_ENV === 'production' && c.MESSAGING_PROVIDER === 'sandbox') {
       ctx.addIssue({

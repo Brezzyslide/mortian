@@ -7,18 +7,32 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | IdentityVerification | Smile ID, Youverify, Prembly, Dojah, VerifyMe | `SandboxIdentityVerification` | simulated |
 | CreditCheck | CRC, FirstCentral, CreditRegistry, CreditChek | — | interface |
 | BankDataInsight | Mono, Okra | — | not started (Phase 3) |
-| Collections | Paystack, Monnify, Flutterwave | `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | simulated |
-| Checkout | Paystack (Pay with Transfer / checkout) | `SandboxCheckout` (own webhook format, HMAC-SHA512; shares the collections secret, as Paystack signs all webhooks with one key) | simulated |
-| Payouts | Paystack, Monnify, Flutterwave | `SandboxPayouts` (account-name check, recipients, transfers, signed outcome webhook; fees mirror Paystack NG published pricing) | simulated |
+| Collections | Paystack (Dedicated Virtual Accounts), Monnify, Flutterwave | `PaystackCollections` (Assign Dedicated Account with BVN validation, assignment/identification webhooks, dedicated_nuban charge.success); `SandboxCollections` (own webhook format, HMAC-SHA512; refused in production config) | **built from Paystack's docs, not yet run against Paystack test mode** |
+| Checkout | Paystack (Pay with Transfer / checkout) | `PaystackCheckout` (Initialize Transaction, charge.success, Create Refund with our reference, refund.processed/failed); `SandboxCheckout` for tests and the local run | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys (`docs/paystack.md`) |
+| Payouts | Paystack, Monnify, Flutterwave | `PaystackPayouts` (List Banks, Resolve Account, nuban recipients, transfers from balance, transfer.success/failed/reversed); `SandboxPayouts` for tests | **built from Paystack's docs, not yet run against Paystack test mode**: waiting for keys |
 | ConditionalSettlement | authorised bank/payment partner | — | blocked: no partner |
 | Messaging | Termii, Africa's Talking, WhatsApp Business, Firebase | `SandboxMessaging` (in-memory outbox; refused in production config) | simulated |
+| Push (Messaging channel `push`) | Web Push (browser push services: FCM, Mozilla, Apple), standard protocol RFC 8030/8291 with VAPID RFC 8292 | `PushMessaging` in the API: records every push through the inner Messaging (the sandbox inbox shows them) and, when `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` are set, sends to each subscribed device with the `web-push` library; deletes subscriptions the push service reports gone (404/410) | live when keys are set (local runs generate keys) / recorded only |
 | Routes (Maps) | Google Maps, Mapbox | `SandboxRoutes` (straight line × 1.3) | simulated |
 | Telematics | Traccar, Wialon | — | not started (Phase 2) |
 | ExternalSigning | DocuSign and similar | — | optional |
 | DocumentStore | AWS S3 (contracts bucket, Object Lock) | `S3DocumentStore` (write-once, SHA-256 checked); `MemoryDocumentStore` for tests; `FolderDocumentStore` (write-once files under `LOCAL_DOCUMENTS_DIR`, refused outside development) for the local run | live (AWS) / simulated |
 | BusinessRegistry | CAC verification | — | not started (Phase 4) |
+| AppPush (phone apps) | Firebase Cloud Messaging (Android), APNs (iOS) | — (see `docs/mobile.md`) | not started: needs a Firebase project and an APNs key |
 
 Update this file in the same commit as any adapter change.
+
+## Push templates
+
+Wording lives in `apps/api/src/notifications/push.ts`. `to` is the person id; every push opens a page in the customer app.
+
+| Template | To | Variables | Says |
+| --- | --- | --- | --- |
+| `push_job_nearby` | online riders within the search radius (not the sender; cash jobs not to riders over the cash-debt limit) | `earning`, `pickup`, `reference` | New job near you · Earn {earning} · from {pickup} |
+| `push_job_accepted` | sender | `reference`, `rider` | A rider is coming · {rider} accepted {reference}. |
+| `push_job_picked_up` | sender | `reference` | Picked up · {reference} is on its way. |
+| `push_job_delivered` | sender | `reference` | Delivered · {reference} has been delivered. |
+| `push_payment_received` | account holder, when a payment posts with no problem | `amount`, `reference` | Payment received · {amount} for {reference}. Thank you. |
 
 ## SMS templates
 
@@ -44,5 +58,5 @@ Staff setup links are shown in the console for the admin to pass on; they are no
 
 **Maps (customer app, in the browser).** Google Maps JavaScript API, Places (New) autocomplete and Geocoding, called from the customer's browser, not through a port: a browser key (`VITE_GOOGLE_MAPS_KEY` at build time; locally in `.env`, in CI the repository variable `GOOGLE_MAPS_KEY`) restricted by HTTP referrer to our sites and to those three APIs, with daily quotas inside Google's free monthly allowance. Live wherever a key is set. The customer app sends its origin as referrer and allows Google in its CSP (`infra/lib/edge-stack.ts`, customer app only). Fares still use the sandbox `Routes` estimate (straight line × 1.3); a real routes adapter would be a separate change.
 
-**Checkout refunds.** The `Checkout` port gains `refund()` (accepted, outcome later by webhook) and `parseRefundWebhook()`, and adapters throw `RefundRejectedError` only for a definite refusal; any other error means the outcome is unknown. The sandbox implements both (`failNextRefund('rejected' | 'unknown')`, `buildRefundWebhook`). The real Paystack adapter will be written from Paystack's published refund documentation with sandbox keys, like the rest of the provider.
+**Checkout refunds.** The `Checkout` port has `refund()` (accepted, outcome later by webhook) and `parseRefundWebhook()`; adapters throw `RefundRejectedError` only for a definite refusal. `PaystackCheckout` sends our refund reference (RF-…), so a repeated request is refused by Paystack with 409 and can never refund twice.
 
