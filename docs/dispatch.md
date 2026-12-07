@@ -98,7 +98,6 @@ Billable Google calls per booking: two map loads, one reverse geocode per pin, a
 
 ## Not yet built
 
-- **Rider app** (Android): planned after staging. The rider endpoints (jobs, codes, earnings, bank account, withdrawals, loan share) are ready for it.
 - Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
 
 `GET /v1/rider/earnings` also returns `today` and `thisWeek` (`{ earnedKobo, trips }`): fare less commission on jobs delivered that Lagos day, and since Monday (Lagos). Cash and in-app jobs both count; these are figures for the rider, not ledger balances.

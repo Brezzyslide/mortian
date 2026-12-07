@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { App } from './App';
 import { setSession } from './api';
 
+const tracking = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+vi.mock('./native-location', () => ({ startTracking: tracking.start, stopTracking: tracking.stop }));
+
 type Reply = { status: number; body?: unknown };
 let handler: (path: string, init: RequestInit) => Reply | undefined;
 let calls: { method: string; path: string; body: unknown; auth: string | null }[];
@@ -552,6 +555,31 @@ describe('tabs and the rider app', () => {
     await user.click(await screen.findByRole('switch', { name: 'Online' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Location is blocked for this site');
     expect(calls.some((c) => c.path === '/rider/online')).toBe(false);
+  });
+
+  it('in the phone app, the native layer shares location while online and stops when offline', async () => {
+    const user = userEvent.setup();
+    (globalThis as { Capacitor?: unknown }).Capacitor = { isNativePlatform: () => true };
+    tracking.start.mockReset().mockImplementation(async (onProblem: (p: string) => void) => onProblem('not_authorized'));
+    tracking.stop.mockReset().mockResolvedValue(undefined);
+    try {
+      signedIn();
+      geolocate();
+      let rider = { ...RIDER, online: true };
+      handler = (path, init) => {
+        if (path === '/rider/online') return (rider = { ...rider, online: JSON.parse(init.body as string).online }), { status: 204 };
+        return path === '/me' ? { status: 200, body: ME } : path === '/me/rider' ? { status: 200, body: rider } : path === '/me/dispatch' ? { status: 200, body: { live: true } } : path === '/me/dispatch/jobs' ? { status: 200, body: { jobs: [] } } : path === '/rider/jobs/current' ? { status: 200, body: { job: null } } : path === '/rider/jobs/available' ? { status: 200, body: { jobs: [], cashBlocked: false } } : undefined;
+      };
+      window.history.pushState({}, '', '/app/trips');
+      render(<App />);
+      await waitFor(() => expect(tracking.start).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText(/Location is off for this app, so jobs cannot find you/)).toBeInTheDocument();
+      await user.click(screen.getByRole('switch', { name: 'Online' }));
+      await waitFor(() => expect(tracking.stop).toHaveBeenCalled());
+      expect(screen.queryByText(/Location is off for this app/)).toBeNull();
+    } finally {
+      delete (globalThis as { Capacitor?: unknown }).Capacitor;
+    }
   });
 
   it('a rider owing too much commission is told cash jobs are hidden', async () => {

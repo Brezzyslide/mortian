@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
+import { nativeLocation } from './platform';
 import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveryView, SendParcel } from './Deliveries';
@@ -152,7 +153,7 @@ export function App() {
     if (me === undefined) loadMe();
   }, [me, loadMe]);
 
-  const signOut = () => void logout().then(() => (setMe(null), go('/app/')));
+  const signOut = () => void Promise.all([logout(), nativeLocation()?.then((m) => m.stopTracking())]).then(() => (setMe(null), go('/app/')));
   const signIn = (next?: string) => go(next ? `/app/signin?next=${encodeURIComponent(next)}` : '/app/signin');
   const ready = !!me?.fullName;
   let body: ReactNode;

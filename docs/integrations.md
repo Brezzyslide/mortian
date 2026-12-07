@@ -18,6 +18,7 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | ExternalSigning | DocuSign and similar | — | optional |
 | DocumentStore | AWS S3 (contracts bucket, Object Lock) | `S3DocumentStore` (write-once, SHA-256 checked); `MemoryDocumentStore` for tests; `FolderDocumentStore` (write-once files under `LOCAL_DOCUMENTS_DIR`, refused outside development) for the local run | live (AWS) / simulated |
 | BusinessRegistry | CAC verification | — | not started (Phase 4) |
+| AppPush (phone apps) | Firebase Cloud Messaging (Android), APNs (iOS) | — (see `docs/mobile.md`) | not started: needs a Firebase project and an APNs key |
 
 Update this file in the same commit as any adapter change.
 
