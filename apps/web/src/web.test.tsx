@@ -24,13 +24,15 @@ beforeEach(() => {
       const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
       calls.push({ method: init.method ?? 'GET', path, body, auth: (init.headers as Record<string, string> | undefined)?.authorization ?? null });
       if (init.body instanceof Blob) uploads.push({ path, type: (init.headers as Record<string, string>)['content-type']!, size: init.body.size });
-      const r = handler(path, init) ?? { status: 404, body: { error: 'not_found' } };
+      // Most tests are about other things: a BVN is on file unless a test says otherwise.
+      const r = handler(path, init) ?? (path === '/me/kyc/bvn' ? { status: 200, body: { bvn: BVN_ON_FILE } } : { status: 404, body: { error: 'not_found' } });
       return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
     }),
   );
 });
 
 const ME = { id: 'p1', kind: 'customer', phone: '+2348061234567', fullName: 'Bola Rider' };
+const BVN_ON_FILE = { bvnLast4: '8901', bankName: 'GTBank', accountLast4: '6789', accountName: 'BOLA RIDER', consentedAt: '2026-12-01T00:00:00Z' };
 
 const STATEMENT = {
   reference: 'FA-000007',
@@ -187,6 +189,52 @@ describe('customer app', () => {
     expect((await screen.findAllByRole('button', { name: 'Get started' })).length).toBeGreaterThan(0);
     expect(localStorage.getItem('app.refresh')).toBeNull();
     await waitFor(() => expect(calls.filter((c) => c.path === '/auth/refresh').length).toBeLessThanOrEqual(1));
+  });
+
+  it('asks for the BVN before the first application: consent required, the full number sent once, only the last four shown', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let bvn: typeof BVN_ON_FILE | null = null;
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/accounts') return { status: 200, body: { accounts: [] } };
+      if (path === '/me/products') return { status: 200, body: { products: [{ productCode: 'phone_financing', name: 'Phone financing', summary: 'A phone.' }] } };
+      if (path === '/me/kyc/bvn' && init.method === 'PUT') return (bvn = BVN_ON_FILE), { status: 200, body: { bvn } };
+      if (path === '/me/kyc/bvn') return { status: 200, body: { bvn } };
+      if (path === '/me/banks') return { status: 200, body: { banks: [{ code: '058', name: 'GTBank' }] } };
+      if (path === '/me/applications') return { status: 201, body: { reference: 'FA-000009', status: 'applied', repaymentAccount: null, repaymentAccountStatus: 'setting_up' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/apply?product=phone_financing');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Before you apply: your BVN' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send application' })).toBeNull();
+    await user.type(screen.getByLabelText('BVN'), '2234 5678 901');
+    await user.selectOptions(await screen.findByLabelText('Your bank'), '058');
+    await user.type(screen.getByLabelText(/Account number/), '0123456789');
+    expect(screen.getByRole('button', { name: 'Save BVN' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Save BVN' }));
+    await waitFor(() => expect(calls.find((c) => c.path === '/me/kyc/bvn' && c.method === 'PUT')?.body).toEqual({ bvn: '22345678901', bankCode: '058', accountNumber: '0123456789', consent: true }));
+    await user.click(await screen.findByRole('button', { name: 'Send application' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('FA-000009');
+  });
+
+  it('a repayment account still opening, or refused, is explained on the account page with a way to retry', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let st: Record<string, unknown> = { ...STATEMENT, repaymentAccount: null, repaymentAccountStatus: 'failed', repaymentAccountProblem: 'Account name or BVN is incorrect' };
+    handler = (path) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === `/me/accounts/${STATEMENT.reference}/repayment-account/retry`) return (st = { ...st, repaymentAccountStatus: 'setting_up', repaymentAccountProblem: null }), { status: 200, body: {} };
+      if (path === `/me/accounts/${STATEMENT.reference}`) return { status: 200, body: st };
+      return undefined;
+    };
+    window.history.pushState({}, '', `/app/accounts/${STATEMENT.reference}`);
+    render(<App />);
+    expect(await screen.findByText(/We could not open it: Account name or BVN is incorrect/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/We are opening an account number just for this loan/)).toBeInTheDocument();
   });
 
   it('explains a second application for the same product', async () => {

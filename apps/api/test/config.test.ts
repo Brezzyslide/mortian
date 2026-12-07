@@ -57,6 +57,13 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, PAYSTACK_SECRET_KEY: 'sk_test_abc', PAYSTACK_CUSTOMER_EMAIL_DOMAIN: 'customers.example.ng', PAYSTACK_CALLBACK_BASE_URL: 'http://app.example.ng/app/' })).toThrow(/https/);
   });
 
+  it('BVN at application can only be turned off in development or test; Paystack repayments need the key', () => {
+    expect(loadConfig({ ...keys, DATABASE_URL: 'postgres://x' }).REQUIRE_BVN).toBe(true);
+    expect(loadConfig({ ...keys, DATABASE_URL: 'postgres://x', REQUIRE_BVN: 'false' }).REQUIRE_BVN).toBe(false);
+    expect(() => loadConfig({ ...keys, DATABASE_URL: 'postgres://x', APP_ENV: 'staging', REQUIRE_BVN: 'false' })).toThrow(/REQUIRE_BVN/);
+    expect(() => loadConfig({ ...keys, DATABASE_URL: 'postgres://x', COLLECTIONS_PROVIDER: 'paystack' })).toThrow(/PAYSTACK_SECRET_KEY/);
+  });
+
   it('requires some way to reach the database', () => {
     expect(() => loadConfig({ ...keys })).toThrow(/DATABASE_URL/);
   });

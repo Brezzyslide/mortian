@@ -259,7 +259,8 @@ describe('contract screens', () => {
       if (url === '/v1/admin/lending/accounts/FA-000001')
         return { status: 200, body: {
             reference: 'FA-000001', status: 'contracted', productCode: 'motorcycle_ride_to_own', credit: '0',
-            customer: { fullName: 'Bola', phone: '+234 806 *** 0001' },
+            customer: { fullName: 'Bola', phone: '+234 806 *** 0001', bvn: { bvnLast4: '8901', bankName: 'GTBank', accountLast4: '6789', accountName: 'BOLA RIDER', consentedAt: '2026-12-01T00:00:00Z' } },
+            repaymentAccount: null, repaymentAccountStatus: 'failed', repaymentAccountProblem: 'Account name or BVN is incorrect',
             outstanding: { total: '0', principal: '0', interest: '0', penalty: '0', fees: '0' },
             next: null, missed: { instalments: 0, amount: '0', daysOverdue: 0 }, arrears: null, schedule: [],
           } };
@@ -280,6 +281,12 @@ describe('contract screens', () => {
     expect(screen.getByText(/same network as the borrower/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Countersign for the company' }));
     await waitFor(() => expect(calls).toContain('POST /v1/admin/contracts/c-1/countersign'));
+  });
+
+  it('staff see the BVN as its last four digits and why the repayment account failed', async () => {
+    await renderAccount(['underwriter'], contract());
+    expect(screen.getByText(/BVN ending 8901 · GTBank \*{6}6789 \(BOLA RIDER\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Repayment account failed: Account name or BVN is incorrect/)).toBeInTheDocument();
   });
 
   it('an underwriter cannot countersign or revoke', async () => {

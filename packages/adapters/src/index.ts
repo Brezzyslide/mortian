@@ -9,3 +9,4 @@ export * from './paystack/http.js';
 export * from './paystack/webhook.js';
 export * from './paystack/checkout.js';
 export * from './paystack/payouts.js';
+export * from './paystack/collections.js';

@@ -24,6 +24,7 @@ const config = loadConfig({
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-contracts-secret',
+  REQUIRE_BVN: 'false', // BVN at application is covered in bvn.e2e
   SIGNING_BASE_URL: 'https://app.test/sign/',
 });
 const as = (who: string) => ({ Authorization: `Bearer ${tokens[who]}` });

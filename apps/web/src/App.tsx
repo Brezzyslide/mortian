@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { nativeLocation } from './platform';
+import { BvnForm, useBvn } from './Bvn';
 import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveryView, SendParcel } from './Deliveries';
@@ -52,6 +53,8 @@ interface Statement {
     steps: { code: string; text: string }[];
   } | null;
   repaymentAccount: { accountNumber: string; bankName: string } | null;
+  repaymentAccountStatus?: 'active' | 'setting_up' | 'failed';
+  repaymentAccountProblem?: string | null;
   terms: {
     assetPrice: string;
     deposit: string;
@@ -449,7 +452,8 @@ function TermsPanel({ t }: { t: NonNullable<Statement['terms']> }) {
 function Apply({ go }: { go: (p: string) => void }) {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [chosen, setChosen] = useState<Product | null>(null);
-  const [done, setDone] = useState<{ reference: string; repaymentAccount: { accountNumber: string; bankName: string } } | null>(null);
+  const [done, setDone] = useState<{ reference: string } | null>(null);
+  const { bvn, setBvn } = useBvn();
   const [loadError, setLoadError] = useState<string | null>(null);
   const a = useAction();
   useEffect(() => {
@@ -484,7 +488,13 @@ function Apply({ go }: { go: (p: string) => void }) {
             <span className="small muted">{p.summary}</span>
           </button>
         ))}
-      {chosen && (
+      {chosen && bvn === null && (
+        <div className="panel">
+          <h2>Before you apply: your BVN</h2>
+          <BvnForm onSaved={setBvn} />
+        </div>
+      )}
+      {chosen && bvn && (
         <div className="panel">
           <h2>{chosen.name}</h2>
           <p>{chosen.summary}</p>
@@ -645,6 +655,29 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
             <CopyButton text={st.repaymentAccount.accountNumber} />
           </div>
           <div className="small muted">This account is only for {st.reference}. Payments show here within minutes.</div>
+        </div>
+      )}
+      {!st.repaymentAccount && st.repaymentAccountStatus === 'setting_up' && !['declined', 'withdrawn', 'settled', 'title_transferred', 'written_off'].includes(st.status) && (
+        <div className="panel">
+          <h2>Your repayment account</h2>
+          <div className="small">We are opening an account number just for this loan. This usually takes a few minutes; check back here.</div>
+        </div>
+      )}
+      {!st.repaymentAccount && st.repaymentAccountStatus === 'failed' && (
+        <div className="panel">
+          <h2>Your repayment account</h2>
+          <div className="error" role="alert">
+            We could not open it: {st.repaymentAccountProblem}
+          </div>
+          <div className="small">Check your BVN and bank account in Profile, then try again.</div>
+          <div className="row">
+            <button className="secondary" onClick={() => go('/app/profile')}>
+              Open Profile
+            </button>
+            <button disabled={a.busy} onClick={() => void a.run(async () => (await api(`/me/accounts/${st.reference}/repayment-account/retry`, { body: {} }), load()))}>
+              Try again
+            </button>
+          </div>
         </div>
       )}
 

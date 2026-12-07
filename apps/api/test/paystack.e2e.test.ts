@@ -32,6 +32,7 @@ const config = loadConfig({
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   REQUIRE_SIGNED_CONTRACT: 'false',
+  REQUIRE_BVN: 'false', // BVN at application is covered in bvn.e2e
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-paystack-secret-1',
   PAYMENTS_PROVIDER: 'paystack',
   PAYSTACK_SECRET_KEY: SK,

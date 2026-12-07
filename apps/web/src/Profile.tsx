@@ -1,5 +1,6 @@
 import { brand } from '@project/domain';
 import { useEffect, useState } from 'react';
+import { BvnPanel } from './Bvn';
 import { Documents } from './Documents';
 import { pushState, turnOffPush, turnOnPush, type PushState } from './push';
 import { ErrorBox, useAction } from './ui';
@@ -39,6 +40,7 @@ export function ProfileTab({ me, onSignOut }: { me: { fullName: string | null; p
       )}
       <Notifications rider={!!rider && rider.status === 'active'} />
       {rider && <PayoutAccount />}
+      <BvnPanel />
       <Documents />
       <div className="panel">
         <h2>Help</h2>
