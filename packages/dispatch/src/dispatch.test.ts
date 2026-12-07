@@ -725,6 +725,17 @@ describe('push notifications', () => {
     expect(pushesTo(customer)).toEqual(['push_job_accepted', 'push_job_picked_up', 'push_job_delivered']);
   });
 
+  it('a delivery staff book for a buy-and-deliver customer reaches nearby riders at once', async () => {
+    const near = await activeRider('Near company');
+    const buyer = await person('Buyer pushed');
+    const fa = (await db.pool.query(`INSERT INTO finance_account (person_id, product_code, status) VALUES ($1, 'purchase_and_deliver', 'active') RETURNING reference`, [buyer])).rows[0];
+    const d = await svc.bookCompanyDelivery(staff, fa.reference, MARARABA, KARU);
+    await settle();
+    const alert = messaging.sent.find((m) => m.to === near && m.templateId === 'push_job_nearby' && m.vars['reference'] === d.reference);
+    expect(alert?.vars).toMatchObject({ pickup: MARARABA.address, earning: expect.stringMatching(/^₦/) });
+    expect(pushesTo(buyer)).not.toContain('push_job_nearby');
+  });
+
   it('a failing push never fails the work', async () => {
     const broken = { info: messaging.info, sent: [], send: async (channel: string) => { if (channel === 'push') throw new Error('push service down'); return { id: 'x' }; } };
     const s2 = new DispatchService(db.pool, new SandboxRoutes(), checkout, broken as never, { codePepper: randomBytes(32) }, clock);
