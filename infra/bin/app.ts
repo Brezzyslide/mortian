@@ -4,6 +4,7 @@ import { App } from 'aws-cdk-lib';
 import { AppStack } from '../lib/app-stack.js';
 import { CiStack } from '../lib/ci-stack.js';
 import { CoreStack } from '../lib/core-stack.js';
+import { CertStack, DOMAIN, DnsStack, RecordsStack, RedirectStack } from '../lib/domain-stacks.js';
 import { DataStack } from '../lib/data-stack.js';
 import { EdgeStack } from '../lib/edge-stack.js';
 import { NetworkStack } from '../lib/network-stack.js';
@@ -24,9 +25,11 @@ const region: string = app.node.tryGetContext('region');
 const alertEmail: string | undefined = app.node.tryGetContext('alertEmail') || undefined;
 // Set after the first deploy (the CloudFront URL, or the domain): -c stagingPublicBaseUrl=https://xyz.cloudfront.net
 const stagingPublicBaseUrl: string | undefined = app.node.tryGetContext('stagingPublicBaseUrl') || undefined;
-// Production is only defined once a domain and certificate exist:  -c prodDomain=api.example.com -c prodCertificateArn=arn:...
-const prodDomain: string | undefined = app.node.tryGetContext('prodDomain') || undefined;
-const prodCertificateArn: string | undefined = app.node.tryGetContext('prodCertificateArn') || undefined;
+// The domain (docs/deploy.md, "Domain"): the DNS zones deploy first; once the registrar points at
+// them, -c domainDelegated=true adds certificates and the addresses (and makes production possible),
+// and -c redirectsDelegated=true adds the marketing-domain redirects.
+const domainDelegated = app.node.tryGetContext('domainDelegated') === 'true' || app.node.tryGetContext('domainDelegated') === true;
+const redirectsDelegated = app.node.tryGetContext('redirectsDelegated') === 'true' || app.node.tryGetContext('redirectsDelegated') === true;
 const account = process.env.CDK_DEFAULT_ACCOUNT;
 const env = account ? { account, region } : { region };
 const usEast1 = account ? { account, region: 'us-east-1' } : { region: 'us-east-1' };
@@ -34,11 +37,19 @@ const usEast1 = account ? { account, region: 'us-east-1' } : { region: 'us-east-
 // One-time: lets GitHub Actions deploy via OIDC. Deployed manually once by the founder.
 new CiStack(app, `${slug}-ci`, { env, githubRepo });
 
-const stages = prodDomain && prodCertificateArn ? [STAGES.staging, STAGES.prod] : [STAGES.staging];
+const dns = new DnsStack(app, `${slug}-dns`, { env: usEast1 });
+if (redirectsDelegated) {
+  new RedirectStack(app, `${slug}-redirects`, { env: usEast1, zones: dns.redirectZones, to: `https://${DOMAIN.hosts.prod}/app/` });
+}
+
+// Production needs its own address and certificate, so it exists only once the domain is delegated.
+const stages = domainDelegated ? [STAGES.staging, STAGES.prod] : [STAGES.staging];
 
 for (const settings of stages) {
   const p = `${slug}-${settings.stage}`;
-  const domain = settings.stage === 'prod' ? { name: prodDomain!, certificateArn: prodCertificateArn! } : undefined;
+  const host = DOMAIN.hosts[settings.stage];
+  const cert = domainDelegated ? new CertStack(app, `${p}-cert`, { env: usEast1, crossRegionReferences: true, zone: dns.zone, host }) : undefined;
+  const domain = cert ? { name: host, certificateArn: cert.certificate.certificateArn } : undefined;
   const network = new NetworkStack(app, `${p}-network`, { env, settings });
   const core = new CoreStack(app, `${p}-core`, { env, stage: settings.stage, slug });
   const data = new DataStack(app, `${p}-data`, {
@@ -61,14 +72,10 @@ for (const settings of stages) {
     kycBucket: core.kycBucket,
     dataKey: core.dataKey,
     ...(alertEmail ? { alertEmail } : {}),
-    ...(settings.stage === 'prod'
-      ? { publicBaseUrl: `https://${prodDomain}` }
-      : stagingPublicBaseUrl
-        ? { publicBaseUrl: stagingPublicBaseUrl }
-        : {}),
+    ...(domain ? { publicBaseUrl: `https://${host}` } : stagingPublicBaseUrl ? { publicBaseUrl: stagingPublicBaseUrl } : {}),
   });
   const waf = new WafStack(app, `${p}-waf`, { env: usEast1, crossRegionReferences: true });
-  new EdgeStack(app, `${p}-edge`, {
+  const edge = new EdgeStack(app, `${p}-edge`, {
     env,
     crossRegionReferences: true,
     alb: api.alb,
@@ -76,6 +83,9 @@ for (const settings of stages) {
     webApps,
     ...(domain ? { domain } : {}),
   });
+  if (domain) {
+    new RecordsStack(app, `${p}-records`, { env: usEast1, crossRegionReferences: true, zone: dns.zone, host, distribution: edge.distribution });
+  }
 }
 
 app.synth();

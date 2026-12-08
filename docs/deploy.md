@@ -44,7 +44,7 @@ Staging cost: roughly US$100–150 a month in Cape Town, mostly the NAT gateway,
    - `AWS_REGION` = `af-south-1`
    - `ALERT_EMAIL` = where job-failure alerts go (confirm the subscription email AWS sends)
 5. Push to `main` or run **Deploy** by hand. The job prints the API and console URLs.
-6. Set the variable `STAGING_PUBLIC_BASE_URL` to the printed API URL (e.g. `https://d123.cloudfront.net`) and deploy again. Contract signing links are built from it; until it is set, issuing a contract returns "not configured".
+6. Until the domain is set up (see [Domain](#domain)), set the variable `STAGING_PUBLIC_BASE_URL` to the printed API URL (e.g. `https://d123.cloudfront.net`) and deploy again. Contract signing links are built from it; until it is set, issuing a contract returns "not configured".
 
 ## First admin
 
@@ -61,20 +61,47 @@ aws ecs run-task --cluster <ClusterName> --launch-type FARGATE \
 
 Task overrides are visible to anyone in the account who can describe ECS tasks; today that is only you. Then open the console URL from the deploy output, sign in and scan the QR code into an authenticator app. Invite everyone else from console → Staff.
 
+## Domain
+
+Mortian is the business, and each product lives on a subdomain of `mortian.com.ng`. The marketing domains only redirect to the product. All of it is in `infra/lib/domain-stacks.ts`.
+
+| Address | What |
+| --- | --- |
+| `staging.ownam.mortian.com.ng` | staging: app, console, API |
+| `ownam.mortian.com.ng` | production |
+| `youownam.com`, `youownam.com.ng` (and `www.`) | 301 to `https://ownam.mortian.com.ng/app/` |
+
+Setting it up takes three steps, because certificates can only be issued after the registrar points at AWS:
+
+1. **Zones.** The next staging deploy creates the Route 53 zones (`project-name-dns`, in us-east-1) and prints `NameServers` for each domain (also in the stack's Outputs in the AWS console).
+2. **Registrar.** For each domain, set its name servers at the registrar to the four printed values. Nothing else goes at the registrar: all DNS records live in Route 53, in code. Check that it has taken with `dig NS mortian.com.ng +short` (minutes to a few hours).
+3. **Switch on.** In GitHub → Variables, set `DOMAIN_DELEGATED` = `true` (and `REDIRECTS_DELEGATED` = `true` once the `youownam` domains are delegated too), then deploy. This adds:
+   - the certificates (DNS-validated)
+   - the address records
+   - the redirects
+   - `https://staging.ownam.mortian.com.ng` as staging's public address, which drives contract links, Paystack's return link and receipt addresses.
+
+   After this, `STAGING_PUBLIC_BASE_URL` is ignored and can be deleted.
+
+Then:
+
+- **Add the addresses to the Google Maps key's website restrictions:**
+  - `https://staging.ownam.mortian.com.ng/*`
+  - `https://ownam.mortian.com.ng/*`
+  - `https://localhost/*` and `capacitor://localhost/*` (the phone apps)
+- **Set Paystack's webhook URL** to `https://<host>/v1/webhooks/paystack`.
+- **Build the phone apps** with `MOBILE_API_ORIGIN=https://ownam.mortian.com.ng` (the staging host for test builds).
+
+The zones are kept if their stack is ever deleted: a new zone would get new name servers and leave the registrar pointing at nothing.
+
 ## Production
 
-Production stacks are only defined once a domain exists:
-
-1. Request an ACM certificate **in us-east-1** for e.g. `api.yourdomain.com` and validate it by DNS.
-2. Set the variables `PROD_DOMAIN` and `PROD_CERTIFICATE_ARN`.
-3. Run **Deploy** with target `production` and approve it.
-4. Point a DNS CNAME from the domain to the `CloudFrontDomain` output.
+Production stacks exist once `DOMAIN_DELEGATED` is `true` (they need their address and certificate). Run **Deploy** with target `production` and approve it. The DNS record and certificate are created with it.
 
 The API refuses to start in production while SMS or collections are still sandbox, so production cannot go live until those providers are chosen.
 
 ## Not yet in infrastructure
 
-- Hosting for the customer PWA and signing app. The console is served at `/console/` (see console.md).
 - Database secret rotation. Not enabled yet, because the API reads credentials at start-up; it will be added with a reload-on-rotation path. The field-encryption key must **never** be rotated without re-encrypting TOTP secrets.
 
 ## Maps key

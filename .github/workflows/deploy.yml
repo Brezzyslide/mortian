@@ -55,19 +55,25 @@ jobs:
       - name: Deploy
         working-directory: infra
         run: |
+          set -f  # stack patterns below are for cdk, not the shell
+          DOMAIN=""
+          if [ "${{ vars.DOMAIN_DELEGATED }}" = "true" ]; then DOMAIN="-c domainDelegated=true"; fi
+          if [ "${{ vars.REDIRECTS_DELEGATED }}" = "true" ]; then DOMAIN="$DOMAIN -c redirectsDelegated=true"; fi
           if [ "$TARGET" = "production" ]; then
-            test -n "${{ vars.PROD_DOMAIN }}" && test -n "${{ vars.PROD_CERTIFICATE_ARN }}" \
-              || { echo "PROD_DOMAIN and PROD_CERTIFICATE_ARN must be set before production can deploy"; exit 1; }
+            test "${{ vars.DOMAIN_DELEGATED }}" = "true" \
+              || { echo "Production needs its domain: set DOMAIN_DELEGATED=true once the registrar points at Route 53 (docs/deploy.md, Domain)"; exit 1; }
             STACKS='project-name-prod-*'
-            EXTRA="-c prodDomain=${{ vars.PROD_DOMAIN }} -c prodCertificateArn=${{ vars.PROD_CERTIFICATE_ARN }}"
-          else
-            STACKS='project-name-staging-*'
             EXTRA=""
-            if [ -n "${{ vars.STAGING_PUBLIC_BASE_URL }}" ]; then EXTRA="-c stagingPublicBaseUrl=${{ vars.STAGING_PUBLIC_BASE_URL }}"; fi
+          else
+            # The DNS zones (and redirects, once delegated) deploy with staging.
+            STACKS='project-name-staging-* project-name-dns'
+            if [ "${{ vars.REDIRECTS_DELEGATED }}" = "true" ]; then STACKS="$STACKS project-name-redirects"; fi
+            EXTRA=""
+            if [ -n "${{ vars.STAGING_PUBLIC_BASE_URL }}" ] && [ "${{ vars.DOMAIN_DELEGATED }}" != "true" ]; then EXTRA="-c stagingPublicBaseUrl=${{ vars.STAGING_PUBLIC_BASE_URL }}"; fi
           fi
           ALERT=""
           if [ -n "${{ vars.ALERT_EMAIL }}" ]; then ALERT="-c alertEmail=${{ vars.ALERT_EMAIL }}"; fi
-          npx cdk deploy "$STACKS" --require-approval never --concurrency 3 $EXTRA $ALERT --outputs-file cdk-outputs.json
+          npx cdk deploy $STACKS --require-approval never --concurrency 3 $EXTRA $DOMAIN $ALERT --outputs-file cdk-outputs.json
       - name: Show URLs
         working-directory: infra
-        run: node -e "const o=require('./cdk-outputs.json');for(const[s,v]of Object.entries(o))for(const[k,x]of Object.entries(v))if(/Url|Domain/.test(k))console.log(s,k,x)"
+        run: node -e "const o=require('./cdk-outputs.json');for(const[s,v]of Object.entries(o))for(const[k,x]of Object.entries(v))if(/Url|Domain|NameServers/.test(k))console.log(s,k,x)"
