@@ -745,6 +745,8 @@ export class DispatchService {
         throw e;
       }
     });
+    // Prepaid by us, so it is open to riders at once: tell those nearby, as for a paid customer job.
+    void this.notifyNearbyRiders(job.reference);
     return this.companyDeliveryFor(accountReference).then((d) => d ?? { reference: job.reference, status: job.status });
   }
 

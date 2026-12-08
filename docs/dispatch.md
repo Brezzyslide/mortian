@@ -129,7 +129,7 @@ Console → **Office cash** (finance, manager).
 
 When a buy-and-deliver account has started, a manager books the delivery of the item from the account page (Console → account → **Delivery to the customer**). They enter the supplier and customer addresses, with coordinates pasted from Google Maps.
 
-- The job is `payment_method = 'company'`: the company pays the fare, so no cash changes hands and riders with cash debt still see it ("Prepaid").
+- The job is `payment_method = 'company'`: the company pays the fare, so no cash changes hands and riders with cash debt still see it ("Prepaid"). Online riders near the pickup get a "job nearby" push as soon as staff book it.
 - The customer is the recipient. It appears among their parcels with the delivery code; they can't cancel it. Staff hold the pickup code and give it to the rider at the supplier.
 - At delivery the fare is owed to the dispatch book by the company (`dsp:receivable:company_deliveries`). Finance settles it between the books; one entry never crosses books.
 - One live delivery per account. Staff can cancel and book again.
