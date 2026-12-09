@@ -101,13 +101,11 @@ Company email on `mortian.com.ng` is Google Workspace. Its DNS records are in th
 | `mortian.com.ng` | TXT | `google-site-verification=…` (domain ownership) and `v=spf1 include:_spf.google.com ~all` |
 | `mortian.com.ng` | MX | `1 smtp.google.com` |
 | `_dmarc.mortian.com.ng` | TXT | `v=DMARC1; p=none; rua=mailto:dmarc@mortian.com.ng` |
+| `google._domainkey.mortian.com.ng` | TXT | DKIM public key (`v=DKIM1; k=rsa; p=…`) |
 
-After delegation:
+**Current state (10 Dec 2026):** the domain is still on WhoGoHost's name servers, and the same records are live there: domain verified, Gmail active, DKIM authenticating, aliases `aws@`, `support@`, `hello@`, `dmarc@` on the admin user. Moving to Route 53 keeps mail working because the zone here has the same values. Before setting the name servers, check the DKIM key in Workspace (Apps → Gmail → Authenticate email) still matches `MAIL.dkim`.
 
-1. In the Workspace admin console, click **Verify** on the domain, then **Activate Gmail**.
-2. Add aliases on the admin user: `aws@`, `support@`, `hello@`, `dmarc@`.
-3. **DKIM:** Apps → Google Workspace → Gmail → Authenticate email → Generate new record (2048-bit). Add it to `MAIL` as a `google._domainkey` TXT record, deploy, then click **Start authentication**.
-4. Once DMARC reports show only Google sending for the domain, raise DMARC to `p=quarantine`.
+Later: once DMARC reports show only Google sending for the domain, raise DMARC to `p=quarantine`.
 
 The `youownam` domains send no mail and say so (null MX, `v=spf1 -all`, DMARC `p=reject`), so nobody can send mail that passes as them.
 

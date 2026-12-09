@@ -18,14 +18,16 @@ export const DOMAIN = {
 
 /**
  * Company email (Google Workspace) on the company domain. These are public DNS values, not secrets.
- * The verification token comes from the Workspace admin console (Domains → verify). DKIM is added
- * once Workspace generates the key (Apps → Gmail → Authenticate email).
+ * The verification token comes from the Workspace admin console (Domains → verify). The DKIM key is
+ * the public half, generated in Apps → Gmail → Authenticate email (selector "google", 2048-bit).
+ * If it is ever regenerated there, update it here before moving DNS, or outgoing mail fails DKIM.
  */
 export const MAIL = {
   googleVerification: 'google-site-verification=fM43PC-QEfV6CgPqHDTUOUJAt7WMOFfeXLVjS7SCeB8',
   // Google's current single-record setup (accounts created since April 2023).
   mx: { priority: 1, host: 'smtp.google.com' },
   spf: 'v=spf1 include:_spf.google.com ~all',
+  dkim: { selector: 'google', value: 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAinF6cGu6GsLcISdwwoopWzYn5f2nvD32ziQEEsIP2cCAVtqE6JcZJeiAhsKE5TshR6fMMspSP6SXWezX9UghBB0bJ8ukNa8xMQiqScGde1BJ2VYvxuollB4DkXgdIFYYfaznlrHjji/iqaVQvLw3w9qC9aPaxVQNKz3dVjJ/F4Nq0y1wZcE9Im3SJBZJTUUxQVc+sDJXETD9igl1mTOaA+t4eVzm1MeecNVOms98b1lHk1gH1FS3QRCXYKHh3Qyx7ZZWfrqGqhd9VUkL1PaocM1+5gUWfuRnponcXt6wtmkkhBd+nSLotjy+sxTyEEWtRE4NXqg8HphP9IFXzMSGtQIDAQAB' },
   // Monitor only to start; tighten to quarantine once the reports show only Google sends for us.
   dmarc: 'v=DMARC1; p=none; rua=mailto:dmarc@mortian.com.ng',
 } as const;
@@ -53,6 +55,8 @@ export class DnsStack extends Stack {
     new route53.TxtRecord(this, 'ApexTxt', { zone, values: [MAIL.googleVerification, MAIL.spf] });
     new route53.MxRecord(this, 'Mx', { zone, values: [{ priority: MAIL.mx.priority, hostName: MAIL.mx.host }] });
     new route53.TxtRecord(this, 'Dmarc', { zone, recordName: '_dmarc', values: [MAIL.dmarc] });
+    // Over 255 characters: CDK splits it into several strings in one record, which is how DNS carries long TXT values.
+    new route53.TxtRecord(this, 'Dkim', { zone, recordName: `${MAIL.dkim.selector}._domainkey`, values: [MAIL.dkim.value] });
     this.redirectZones = {};
     DOMAIN.redirects.forEach((name, i) => {
       const z = new route53.PublicHostedZone(this, `RedirectZone${i}`, { zoneName: name, comment: 'Marketing domain: redirects to the product' });
