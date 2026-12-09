@@ -92,6 +92,25 @@ Then:
 - **Set Paystack's webhook URL** to `https://<host>/v1/webhooks/paystack`.
 - **Build the phone apps** with `MOBILE_API_ORIGIN=https://ownam.mortian.com.ng` (the staging host for test builds).
 
+### Email (Google Workspace)
+
+Company email on `mortian.com.ng` is Google Workspace. Its DNS records are in the same zone, in code (`MAIL` in `infra/lib/domain-stacks.ts`), so they go live the moment the registrar points at Route 53 — no records are added at the registrar:
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `mortian.com.ng` | TXT | `google-site-verification=…` (domain ownership) and `v=spf1 include:_spf.google.com ~all` |
+| `mortian.com.ng` | MX | `1 smtp.google.com` |
+| `_dmarc.mortian.com.ng` | TXT | `v=DMARC1; p=none; rua=mailto:dmarc@mortian.com.ng` |
+
+After delegation:
+
+1. In the Workspace admin console, click **Verify** on the domain, then **Activate Gmail**.
+2. Add aliases on the admin user: `aws@`, `support@`, `hello@`, `dmarc@`.
+3. **DKIM:** Apps → Google Workspace → Gmail → Authenticate email → Generate new record (2048-bit). Add it to `MAIL` as a `google._domainkey` TXT record, deploy, then click **Start authentication**.
+4. Once DMARC reports show only Google sending for the domain, raise DMARC to `p=quarantine`.
+
+The `youownam` domains send no mail and say so (null MX, `v=spf1 -all`, DMARC `p=reject`), so nobody can send mail that passes as them.
+
 The zones are kept if their stack is ever deleted: a new zone would get new name servers and leave the registrar pointing at nothing.
 
 ## Production
