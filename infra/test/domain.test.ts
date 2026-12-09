@@ -28,6 +28,13 @@ describe('domain', () => {
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'mortian.com.ng.', Type: 'MX', ResourceRecords: ['1 smtp.google.com'] });
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'mortian.com.ng.', Type: 'TXT', ResourceRecords: [`"${MAIL.googleVerification}"`, `"${MAIL.spf}"`] });
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: '_dmarc.mortian.com.ng.', Type: 'TXT', ResourceRecords: [`"${MAIL.dmarc}"`] });
+    const dkim = Object.values(t.findResources('AWS::Route53::RecordSet')).map((r) => (r as { Properties: { Name: string; Type: string; ResourceRecords: string[] } }).Properties).find((p) => p.Name === 'google._domainkey.mortian.com.ng.');
+    expect(dkim?.Type).toBe('TXT');
+    // Split into <=255-character strings, which joined give back the key exactly.
+    const parts = [...dkim!.ResourceRecords[0]!.matchAll(/"([^"]*)"/g)].map((m) => m[1]!);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) expect(part.length).toBeLessThanOrEqual(255);
+    expect(parts.join('')).toBe(MAIL.dkim.value);
     // Route 53 allows one record set per name and type: every apex TXT value must be in the one set.
     const apexTxt = Object.values(t.findResources('AWS::Route53::RecordSet')).filter((r) => {
       const p = (r as { Properties: { Name: string; Type: string } }).Properties;
