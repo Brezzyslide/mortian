@@ -17,6 +17,23 @@ export const DOMAIN = {
 } as const;
 
 /**
+ * Company email (Google Workspace) on the company domain. These are public DNS values, not secrets.
+ * The verification token comes from the Workspace admin console (Domains → verify). DKIM is added
+ * once Workspace generates the key (Apps → Gmail → Authenticate email).
+ */
+export const MAIL = {
+  googleVerification: 'google-site-verification=fM43PC-QEfV6CgPqHDTUOUJAt7WMOFfeXLVjS7SCeB8',
+  // Google's current single-record setup (accounts created since April 2023).
+  mx: { priority: 1, host: 'smtp.google.com' },
+  spf: 'v=spf1 include:_spf.google.com ~all',
+  // Monitor only to start; tighten to quarantine once the reports show only Google sends for us.
+  dmarc: 'v=DMARC1; p=none; rua=mailto:dmarc@mortian.com.ng',
+} as const;
+
+/** The marketing domains send no mail: say so, so nobody can send mail that passes as them. */
+export const NO_MAIL = { spf: 'v=spf1 -all', dmarc: 'v=DMARC1; p=reject' } as const;
+
+/**
  * The DNS zones (Route 53). Deployed first and on its own: the registrar must then be pointed at
  * the name servers this prints before any certificate can be issued (docs/deploy.md, "Domain").
  * Hosted zones are global; the stack sits in us-east-1 beside the CloudFront certificates.
@@ -32,11 +49,19 @@ export class DnsStack extends Stack {
     zone.applyRemovalPolicy(RemovalPolicy.RETAIN);
     this.zone = zone;
     new CfnOutput(this, 'NameServers', { value: Fn.join(' ', zone.hostedZoneNameServers!), description: `Set these at the registrar for ${DOMAIN.zone}` });
+    // Company email. One TXT record set at the apex holds every apex TXT value (Route 53 allows one set per name).
+    new route53.TxtRecord(this, 'ApexTxt', { zone, values: [MAIL.googleVerification, MAIL.spf] });
+    new route53.MxRecord(this, 'Mx', { zone, values: [{ priority: MAIL.mx.priority, hostName: MAIL.mx.host }] });
+    new route53.TxtRecord(this, 'Dmarc', { zone, recordName: '_dmarc', values: [MAIL.dmarc] });
     this.redirectZones = {};
     DOMAIN.redirects.forEach((name, i) => {
       const z = new route53.PublicHostedZone(this, `RedirectZone${i}`, { zoneName: name, comment: 'Marketing domain: redirects to the product' });
       z.applyRemovalPolicy(RemovalPolicy.RETAIN);
       this.redirectZones[name] = z;
+      // No mail: a null MX (RFC 7505), SPF that allows no sender, and DMARC that rejects.
+      new route53.MxRecord(this, `NullMx${i}`, { zone: z, values: [{ priority: 0, hostName: '.' }] });
+      new route53.TxtRecord(this, `NoMailSpf${i}`, { zone: z, values: [NO_MAIL.spf] });
+      new route53.TxtRecord(this, `NoMailDmarc${i}`, { zone: z, recordName: '_dmarc', values: [NO_MAIL.dmarc] });
       new CfnOutput(this, `NameServers${i}`, { value: Fn.join(' ', z.hostedZoneNameServers!), description: `Set these at the registrar for ${name}` });
     });
   }

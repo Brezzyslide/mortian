@@ -4,7 +4,7 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import { Stack } from 'aws-cdk-lib';
 import { describe, expect, it } from 'vitest';
-import { CertStack, DOMAIN, DnsStack, RecordsStack, redirectFunction, RedirectStack } from '../lib/domain-stacks.js';
+import { CertStack, DOMAIN, DnsStack, MAIL, RecordsStack, redirectFunction, RedirectStack } from '../lib/domain-stacks.js';
 
 const usEast1 = { account: '111111111111', region: 'us-east-1' };
 
@@ -21,6 +21,28 @@ describe('domain', () => {
     expect(Object.values(zones).map((z) => (z as { Properties: { Name: string } }).Properties.Name).sort()).toEqual(['mortian.com.ng.', 'youownam.com.', 'youownam.com.ng.']);
     for (const z of Object.values(zones)) expect((z as { DeletionPolicy: string }).DeletionPolicy).toBe('Retain');
     expect(Object.keys(t.findOutputs('*')).filter((k) => k.startsWith('NameServers'))).toHaveLength(3);
+  });
+
+  it('company email goes to Google Workspace, with verification, SPF and DMARC', () => {
+    const t = Template.fromStack(new DnsStack(new App(), 'dns', { env: usEast1 }));
+    t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'mortian.com.ng.', Type: 'MX', ResourceRecords: ['1 smtp.google.com'] });
+    t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'mortian.com.ng.', Type: 'TXT', ResourceRecords: [`"${MAIL.googleVerification}"`, `"${MAIL.spf}"`] });
+    t.hasResourceProperties('AWS::Route53::RecordSet', { Name: '_dmarc.mortian.com.ng.', Type: 'TXT', ResourceRecords: [`"${MAIL.dmarc}"`] });
+    // Route 53 allows one record set per name and type: every apex TXT value must be in the one set.
+    const apexTxt = Object.values(t.findResources('AWS::Route53::RecordSet')).filter((r) => {
+      const p = (r as { Properties: { Name: string; Type: string } }).Properties;
+      return p.Name === 'mortian.com.ng.' && p.Type === 'TXT';
+    });
+    expect(apexTxt).toHaveLength(1);
+  });
+
+  it('the marketing domains declare that they send no mail', () => {
+    const t = Template.fromStack(new DnsStack(new App(), 'dns', { env: usEast1 }));
+    for (const name of DOMAIN.redirects) {
+      t.hasResourceProperties('AWS::Route53::RecordSet', { Name: `${name}.`, Type: 'MX', ResourceRecords: ['0 .'] });
+      t.hasResourceProperties('AWS::Route53::RecordSet', { Name: `${name}.`, Type: 'TXT', ResourceRecords: ['"v=spf1 -all"'] });
+      t.hasResourceProperties('AWS::Route53::RecordSet', { Name: `_dmarc.${name}.`, Type: 'TXT', ResourceRecords: ['"v=DMARC1; p=reject"'] });
+    }
   });
 
   it('a stage gets a DNS-validated certificate for its host and an IPv4 and IPv6 alias to its distribution', () => {
