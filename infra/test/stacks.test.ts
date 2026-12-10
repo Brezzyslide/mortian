@@ -1,7 +1,7 @@
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
-import { CiStack } from '../lib/ci-stack.js';
+import { CiStack, deploySubjects } from '../lib/ci-stack.js';
 import { CoreStack } from '../lib/core-stack.js';
 
 const env = { account: '111111111111', region: 'af-south-1' };
@@ -44,5 +44,22 @@ describe('CiStack', () => {
     expect(trust).toContain('repo:Brezzyslide/mortian:ref:refs/heads/main');
     expect(trust).toContain('repo:Brezzyslide/mortian:environment:production');
     expect(trust).not.toContain('repo:Brezzyslide/mortian:*');
+  });
+
+  it("accepts GitHub's subject with owner and repo IDs, exactly as GitHub sent it on the first deploy", () => {
+    const t = Template.fromStack(new CiStack(new App(), 'ci', { env, githubRepo: 'Brezzyslide/mortian', githubRepoIds: { owner: '212815319', repo: '1468126266' } }));
+    const trust = JSON.stringify(Object.values(t.findResources('AWS::IAM::Role'))[0]);
+    // Copied from the CloudTrail AccessDenied event, 10 Dec 2026.
+    expect(trust).toContain('"repo:Brezzyslide@212815319/mortian@1468126266:environment:staging"');
+    expect(trust).toContain('"repo:Brezzyslide@212815319/mortian@1468126266:ref:refs/heads/main"');
+    expect(trust).toContain('"repo:Brezzyslide@212815319/mortian@1468126266:environment:production"');
+    // No wildcard on the IDs: a different account or repo with the same names must not match.
+    expect(trust).not.toMatch(/mortian@\*|Brezzyslide@\*/);
+  });
+
+  it('a pull request or another branch is not a deploy subject', () => {
+    const subs = deploySubjects('Brezzyslide/mortian', { owner: '212815319', repo: '1468126266' });
+    expect(subs).toHaveLength(6);
+    for (const s of subs) expect(s).not.toMatch(/pull_request|refs\/heads\/(?!main$)|\*/);
   });
 });

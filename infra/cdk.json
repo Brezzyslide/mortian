@@ -3,6 +3,7 @@
   "context": {
     "projectSlug": "project-name",
     "githubRepo": "Brezzyslide/mortian",
+    "githubRepoIds": { "owner": "212815319", "repo": "1468126266" },
     "region": "af-south-1"
   }
 }

@@ -5,6 +5,21 @@ import type { Construct } from 'constructs';
 export interface CiStackProps extends StackProps {
   /** owner/repo, e.g. "Brezzyslide/mortian" */
   readonly githubRepo: string;
+  /**
+   * GitHub's numeric owner and repository IDs. GitHub now puts them in the OIDC subject
+   * (`repo:Owner@123/name@456:...`), so the trust policy must name them. They never change,
+   * even if the owner or repo is renamed, so they also stop a newly created repo with the same
+   * name from deploying. Seen in CloudTrail on the first deploy (10 Dec 2026).
+   */
+  readonly githubRepoIds?: { owner: string; repo: string };
+}
+
+/** Every OIDC subject the deploy role accepts: main, and the two deploy environments, in both formats. */
+export function deploySubjects(githubRepo: string, ids?: { owner: string; repo: string }): string[] {
+  const [owner, name] = githubRepo.split('/');
+  const repos = [githubRepo];
+  if (ids) repos.push(`${owner}@${ids.owner}/${name}@${ids.repo}`);
+  return repos.flatMap((r) => [`repo:${r}:ref:refs/heads/main`, `repo:${r}:environment:staging`, `repo:${r}:environment:production`]);
 }
 
 /**
@@ -30,11 +45,7 @@ export class CiStack extends Stack {
           'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
         },
         StringLike: {
-          'token.actions.githubusercontent.com:sub': [
-            `repo:${props.githubRepo}:ref:refs/heads/main`,
-            `repo:${props.githubRepo}:environment:staging`,
-            `repo:${props.githubRepo}:environment:production`,
-          ],
+          'token.actions.githubusercontent.com:sub': deploySubjects(props.githubRepo, props.githubRepoIds),
         },
       }),
     });
