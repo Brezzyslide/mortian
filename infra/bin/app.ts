@@ -21,6 +21,7 @@ const webApps = [
 
 const slug: string = app.node.tryGetContext('projectSlug');
 const githubRepo: string = app.node.tryGetContext('githubRepo');
+const githubRepoIds: { owner: string; repo: string } | undefined = app.node.tryGetContext('githubRepoIds');
 const region: string = app.node.tryGetContext('region');
 const alertEmail: string | undefined = app.node.tryGetContext('alertEmail') || undefined;
 // Set after the first deploy (the CloudFront URL, or the domain): -c stagingPublicBaseUrl=https://xyz.cloudfront.net
@@ -35,7 +36,7 @@ const env = account ? { account, region } : { region };
 const usEast1 = account ? { account, region: 'us-east-1' } : { region: 'us-east-1' };
 
 // One-time: lets GitHub Actions deploy via OIDC. Deployed manually once by the founder.
-new CiStack(app, `${slug}-ci`, { env, githubRepo });
+new CiStack(app, `${slug}-ci`, { env, githubRepo, githubRepoIds });
 
 const dns = new DnsStack(app, `${slug}-dns`, { env: usEast1 });
 if (redirectsDelegated) {
