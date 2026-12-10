@@ -25,13 +25,32 @@ The API has no public IP or listener. Its only way in is CloudFront → VPC orig
 
 Staging cost: roughly US$100–150 a month in Cape Town, mostly the NAT gateway, load balancer and database. Confirm with the AWS pricing calculator before relying on this.
 
+## AWS account (as set up, 10 Dec 2026)
+
+The account was created with AWS's newer sign-up ("projects", owned by an AWS Builder ID) and then moved to **advanced features**, so it is a normal AWS Organization:
+
+| Account | ID | Used for |
+| --- | --- | --- |
+| Mortian Management Account | 137038830055 | Billing, organization policies, budget. Nothing deployed here. |
+| New Project (workload) | 565420068077 | Staging. Everything in `infra/` deploys here. |
+| Mortian Identity Delegated Admin | 149935825292 | Created by AWS for IAM Identity Center. Leave alone. |
+
+- **Sign-in:** the Builder ID `aws@mortian.com.ng`, with MFA, at https://settings.aws.com → Projects → open an account's console. The project accounts have no root user.
+- **Region guardrail:** the SCP `AdvancedModeRegionRestrictionSecurityControlPolicy` (on the organization root) denies every Region except `af-south-1`, `us-east-1`, `eu-north-1` and `us-west-2`. Adding a Region means editing its `RegionFloor` statement from the management account.
+- **Cape Town** is enabled for the workload account (an opt-in Region), and added to the console's visible Regions.
+- **Budget:** `mortian-monthly`, US$200 a month across the organization, emails `aws@mortian.com.ng` at 50%, 80% and 100% of actual spend and when the forecast passes 100%. Alerts only: nothing is paused. (Hard spend limits do not exist after advanced features are activated.)
+- **Production** should go in its own new member account before launch, not in the staging account.
+
 ## One-time setup (founder, about 20 minutes)
 
-1. **Enable Cape Town:** AWS console → account menu → Account → AWS Regions → enable **Africa (Cape Town)**. It is opt-in.
-2. **Open CloudShell** in af-south-1 and run:
+Done for the workload account on 10 Dec 2026 (steps 1–2). Repeat for a new account.
+
+1. **Enable Cape Town** for the account (opt-in Region), from the management account's CloudShell: `aws account enable-region --account-id <id> --region-name af-south-1`.
+2. **Open CloudShell** in af-south-1 *in the workload account* and run (home is only 1 GB, so build in `/tmp`; CloudShell has no corepack):
    ```sh
-   git clone https://github.com/Brezzyslide/mortian && cd mortian
-   corepack enable && pnpm install && pnpm build
+   cd /tmp && git clone https://github.com/Brezzyslide/mortian && cd mortian
+   npm i -g pnpm@10.28.0 --prefix ~/.pnpm-cli && export PATH=~/.pnpm-cli/bin:$PATH
+   pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store && pnpm build
    cd infra
    ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
    npx cdk bootstrap aws://$ACCOUNT/af-south-1 aws://$ACCOUNT/us-east-1
@@ -40,9 +59,9 @@ Staging cost: roughly US$100–150 a month in Cape Town, mostly the NAT gateway,
    us-east-1 is needed because CloudFront's WAF must live there.
 3. **GitHub → repo Settings → Environments:** create `staging`, and `production` with yourself as required reviewer.
 4. **GitHub → Settings → Secrets and variables → Actions → Variables:**
-   - `AWS_DEPLOY_ROLE_ARN` = the `DeployRoleArn` output from step 2
+   - `AWS_DEPLOY_ROLE_ARN` = the `DeployRoleArn` output from step 2 (workload account: `arn:aws:iam::565420068077:role/project-name-ci-github-deploy`)
    - `AWS_REGION` = `af-south-1`
-   - `ALERT_EMAIL` = where job-failure alerts go (confirm the subscription email AWS sends)
+   - `ALERT_EMAIL` = where job-failure alerts go (`aws@mortian.com.ng`; confirm the subscription email AWS sends)
 5. Push to `main` or run **Deploy** by hand. The job prints the API and console URLs.
 6. Until the domain is set up (see [Domain](#domain)), set the variable `STAGING_PUBLIC_BASE_URL` to the printed API URL (e.g. `https://d123.cloudfront.net`) and deploy again. Contract signing links are built from it; until it is set, issuing a contract returns "not configured".
 
