@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { api, setTokens } from './api';
 import { App } from './App';
+import { parsePoints } from './pages/Zones';
 import { naira, toKobo } from './format';
 
 function jwt(claims: Record<string, unknown>): string {
@@ -103,7 +104,7 @@ describe('staff sign-in and navigation', () => {
 
     const nav = await screen.findByRole('navigation');
     const links = within(nav).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
+    expect(links).toEqual(['Overview', 'Customers', 'Applications', 'Approvals', 'Arrears', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Delivery zones', 'Assets', 'Tiers', 'Contract templates', 'Products', 'Audit log', 'Sandbox SMS']);
     expect(links).not.toContain('Payment exceptions'); // finance only
     expect(sessionStorage.getItem('console.refresh')).toBe('r');
   });
@@ -153,7 +154,7 @@ describe('staff sign-in and navigation', () => {
     render(<App />);
     expect(await screen.findByText('₦3,600,000.00', { selector: '.v' })).toBeInTheDocument();
     const links = within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent);
-    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Assets']);
+    expect(links).toEqual(['Overview', 'Customers', 'Payment exceptions', 'Deliveries', 'Delivery refunds', 'Riders', 'Rider payouts', 'Office cash', 'Delivery pricing', 'Delivery zones', 'Assets']);
     await waitFor(() => expect(calls.some((c) => c.includes('/admin/lending/approvals'))).toBe(false));
   });
 });
@@ -341,7 +342,7 @@ describe('asset screens', () => {
     window.history.pushState({}, '', '/console/assets');
     render(<App />);
     expect(await screen.findByText('Bajaj Boxer (2026)')).toBeInTheDocument();
-    expect(within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent)).toEqual(['Deliveries', 'Delivery refunds', 'Riders', 'Delivery pricing', 'Assets']);
+    expect(within(screen.getByRole('navigation')).getAllByRole('link').map((a) => a.textContent)).toEqual(['Deliveries', 'Delivery refunds', 'Riders', 'Delivery pricing', 'Delivery zones', 'Assets']);
     await user.click(screen.getByRole('button', { name: 'Register an asset' }));
     await user.type(screen.getByLabelText('Make'), 'Bajaj');
     await user.type(screen.getByLabelText('Model'), 'Boxer');
@@ -982,5 +983,39 @@ describe('buy and deliver: booking the delivery', () => {
     expect(await screen.findByText('482913')).toBeInTheDocument();
     expect(screen.getByText(/Emeka, \+2348030000009/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Book the delivery' })).toBeNull();
+  });
+});
+
+describe('delivery zones', () => {
+  it('reads a boundary as one "latitude, longitude" per line and flags the first bad line', () => {
+    expect(parsePoints('9.05, 7.48\n9.05 7.52\n\n9.09,7.52')).toEqual({ points: [[9.05, 7.48], [9.05, 7.52], [9.09, 7.52]] });
+    expect(parsePoints('9.05, 7.48\nnorth of the bridge')).toEqual({ badLine: 2 });
+  });
+
+  it('dispatch staff add a zone with its source; the API checks the shape', async () => {
+    const user = userEvent.setup();
+    setTokens(null);
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) =>
+      url === '/v1/auth/refresh'
+        ? { status: 200, body: { accessToken: jwt({ sub: 'ops', kind: 'staff', mfa: true, roles: ['dispatch_ops'] }), refreshToken: 'r2' } }
+        : url === '/v1/admin/dispatch/zones'
+          ? { status: 200, body: { zones: [] } }
+          : { status: 204 };
+    window.history.pushState({}, '', '/console/delivery-zones');
+    render(<App />);
+    expect(await screen.findByText('No zones yet: deliveries are allowed everywhere.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add a zone' }));
+    await user.type(screen.getByLabelText('Name customers will see'), 'Central Area');
+    await user.type(screen.getByLabelText('Where the boundary comes from'), 'FCTA enforcement list');
+    const add = screen.getByRole('button', { name: 'Add zone' });
+    await user.type(screen.getByLabelText(/one point per line/), '9.05, 7.48{enter}9.05, 7.52');
+    expect(add).toBeDisabled(); // two points are not an area
+    await user.type(screen.getByLabelText(/one point per line/), '{enter}9.09, 7.52');
+    expect(screen.getByRole('img', { name: 'Zone outline' })).toBeInTheDocument();
+    await user.click(add);
+    await waitFor(() =>
+      expect(bodies['POST /v1/admin/dispatch/zones']).toEqual({ name: 'Central Area', sourceNote: 'FCTA enforcement list', polygon: [[9.05, 7.48], [9.05, 7.52], [9.09, 7.52]] }),
+    );
   });
 });

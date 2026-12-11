@@ -6,6 +6,7 @@ import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Qu
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
 import { RiderOnboardingService } from './onboarding.js';
 import { lagosDay } from './time.js';
+import { DeliveryZoneService } from './zones.js';
 
 /** Dispatch book accounts. Nothing here ever touches the financing book. */
 export const dsp = {
@@ -35,6 +36,7 @@ export class DispatchError extends Error {
       | 'rider_not_active'
       | 'already_rider'
       | 'onboarding_incomplete'
+      | 'restricted_zone'
       | 'finance_account_not_eligible'
       | 'licence_not_accepted'
       | 'job_taken'
@@ -186,10 +188,25 @@ export class DispatchService {
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.onboarding = new RiderOnboardingService(pool, messaging, clock);
+    this.zones = new DeliveryZoneService(pool, clock);
   }
 
   /** The rules a rider must meet; shared with the nightly check and the app. */
   readonly onboarding: RiderOnboardingService;
+
+  /** Areas where commercial motorcycles are banned; no delivery starts or ends inside one. */
+  readonly zones: DeliveryZoneService;
+
+  /** Refuses a pickup or drop-off inside a restricted zone, naming it, before anyone pays. */
+  private async assertAllowed(pickup: Point, dropoff: Point, db: Queryable = this.pool) {
+    for (const [p, what] of [
+      [pickup, 'pickup'],
+      [dropoff, 'drop-off'],
+    ] as const) {
+      const z = await this.zones.restrictedAt(p, db);
+      if (z) throw new DispatchError('restricted_zone', `Motorcycles are not allowed in ${z.name}, so we cannot deliver there. Choose a ${what} point outside it.`);
+    }
+  }
 
   // ---------------- pricing ----------------
 
@@ -362,6 +379,7 @@ export class DispatchService {
     if (!live.rows[0]?.live) throw new DispatchError('not_live', 'Deliveries are not open yet');
     const pricing = await this.currentPricing();
     if (!pricing) throw new DispatchError('no_pricing');
+    await this.assertAllowed(pickup, dropoff);
     const route = await this.routes.estimate(pickup, dropoff);
     const { fare, commission } = fareFor(route.distanceMeters, pricing);
     const expiresAt = new Date(this.clock().getTime() + QUOTE_TTL_MS);
@@ -391,13 +409,15 @@ export class DispatchService {
     if (!phone) throw new DispatchError('invalid_phone', 'Enter the recipient’s Nigerian mobile number');
     const job = await inTx(this.pool, async (tx) => {
       const q = (
-        await tx.query<{ id: string; fare_kobo: string; commission_kobo: string; expires_at: Date }>(
-          'SELECT id, fare_kobo, commission_kobo, expires_at FROM dispatch_quote WHERE id = $1 AND customer_id = $2 FOR UPDATE',
+        await tx.query<{ id: string; fare_kobo: string; commission_kobo: string; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number }>(
+          'SELECT id, fare_kobo, commission_kobo, expires_at, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng FROM dispatch_quote WHERE id = $1 AND customer_id = $2 FOR UPDATE',
           [input.quoteId, customerId],
         )
       ).rows[0];
       if (!q) throw new DispatchError('not_found', 'Quote not found');
       if (q.expires_at < this.clock()) throw new DispatchError('quote_expired', 'This price has expired. Get a new quote.');
+      // A zone added after the quote still applies.
+      await this.assertAllowed({ lat: q.pickup_lat, lng: q.pickup_lng }, { lat: q.dropoff_lat, lng: q.dropoff_lng }, tx);
       const id = randomUUID();
       try {
         const { rows } = await tx.query<{ id: string; reference: string; status: string }>(
