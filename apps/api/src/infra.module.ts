@@ -176,7 +176,7 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: LendingService, useValue: lending },
         { provide: DOCUMENTS, useValue: documents },
         { provide: KYC_DOCUMENTS, useValue: kycDocuments },
-        { provide: CustomerDocumentService, useValue: new CustomerDocumentService(pool, kycDocuments) },
+        { provide: CustomerDocumentService, useValue: new CustomerDocumentService(pool, kycDocuments, now, config.AUTH_FIELD_KEY) },
         { provide: ContractsService, useValue: contracts },
         { provide: ArrearsService, useValue: new ArrearsService(pool, lending, messaging, now) },
         { provide: TEST_CLOCK, useValue: clock },

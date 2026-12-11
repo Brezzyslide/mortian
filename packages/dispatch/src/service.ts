@@ -4,6 +4,7 @@ import { haversineMeters, RefundRejectedError } from '@project/adapters';
 import { formatNaira, kobo } from '@project/domain';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
+import { RiderOnboardingService } from './onboarding.js';
 import { lagosDay } from './time.js';
 
 /** Dispatch book accounts. Nothing here ever touches the financing book. */
@@ -33,6 +34,7 @@ export class DispatchError extends Error {
       | 'not_a_rider'
       | 'rider_not_active'
       | 'already_rider'
+      | 'onboarding_incomplete'
       | 'finance_account_not_eligible'
       | 'licence_not_accepted'
       | 'job_taken'
@@ -182,7 +184,12 @@ export class DispatchService {
     private readonly messaging: Messaging,
     private readonly opts: { codePepper: Buffer },
     private readonly clock: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.onboarding = new RiderOnboardingService(pool, messaging, clock);
+  }
+
+  /** The rules a rider must meet; shared with the nightly check and the app. */
+  readonly onboarding: RiderOnboardingService;
 
   // ---------------- pricing ----------------
 
@@ -290,7 +297,11 @@ export class DispatchService {
     const { rows } = await this.pool.query(
       `SELECT r.person_id AS "personId", r.reference, r.kind, r.status, r.online, r.applied_at AS "appliedAt", r.last_seen_at AS "lastSeenAt",
               p.full_name AS "fullName", p.phone, f.reference AS "financeReference",
-              EXISTS (SELECT 1 FROM customer_document d WHERE d.person_id = r.person_id AND d.kind = 'drivers_licence' AND d.status = 'accepted') AS "licenceAccepted"
+              EXISTS (SELECT 1 FROM customer_document d WHERE d.person_id = r.person_id AND d.kind = 'drivers_licence' AND d.status = 'accepted') AS "licenceAccepted",
+              (SELECT count(*)::int FROM customer_document d WHERE d.person_id = r.person_id AND d.status = 'submitted'
+                  AND d.kind IN ('drivers_licence', 'motorcycle_insurance', 'vehicle_licence', 'roadworthiness',
+                                 'bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider')) AS "itemsWaiting",
+              r.auto_suspended_for AS "autoSuspendedFor", r.onboarding_grace_until AS "graceUntil"
          FROM rider r JOIN person p ON p.id = r.person_id LEFT JOIN finance_account f ON f.id = r.finance_account_id
         ${status ? 'WHERE r.status = $1' : ''} ORDER BY r.applied_at DESC LIMIT 500`,
       status ? [status] : [],
@@ -305,11 +316,13 @@ export class DispatchService {
       const r = (await tx.query<{ status: string }>('SELECT status FROM rider WHERE person_id = $1 FOR UPDATE', [personId])).rows[0];
       if (!r) throw new DispatchError('not_a_rider');
       if (decision === 'active') {
-        const ok = await tx.query(`SELECT 1 FROM customer_document WHERE person_id = $1 AND kind = 'drivers_licence' AND status = 'accepted'`, [personId]);
-        if (!ok.rows[0]) throw new DispatchError('licence_not_accepted', "Accept the rider's driver's licence first");
+        const { missing } = await this.onboarding.status(personId, tx);
+        if (missing.length) throw new DispatchError('onboarding_incomplete', `Still to approve: ${missing.join(', ')}`);
       }
+      // A staff decision replaces any automatic suspension, and ends the grace period for the new checks.
       await tx.query(
-        `UPDATE rider SET status = $2, online = CASE WHEN $2 = 'active' THEN online ELSE false END, decided_by = $3, decided_at = $4, status_note = $5 WHERE person_id = $1`,
+        `UPDATE rider SET status = $2, online = CASE WHEN $2 = 'active' THEN online ELSE false END, decided_by = $3, decided_at = $4, status_note = $5,
+                          auto_suspended_for = NULL, onboarding_grace_until = NULL WHERE person_id = $1`,
         [personId, decision, staffId, this.clock(), note],
       );
       await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: `dispatch.rider_${decision}`, subjectType: 'person', subjectId: personId, details: { note } });

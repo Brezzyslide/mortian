@@ -1,16 +1,59 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import type { DocumentStore } from '@project/adapters';
-import { inTransaction, recordAudit, type PoolLike } from '@project/identity';
+import { encrypt, inTransaction, recordAudit, type PoolLike } from '@project/identity';
 
-export const DOCUMENT_KINDS = ['national_id', 'drivers_licence', 'voters_card', 'passport', 'proof_of_address', 'other'] as const;
+export const DOCUMENT_KINDS = [
+  'national_id',
+  'drivers_licence',
+  'voters_card',
+  'passport',
+  'proof_of_address',
+  'other',
+  'motorcycle_insurance',
+  'vehicle_licence',
+  'roadworthiness',
+  'bike_front',
+  'bike_left',
+  'bike_right',
+  'bike_tyres',
+  'bike_with_rider',
+] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+/** Photos taken in the app's guided camera step, never chosen from the gallery. */
+export const CAMERA_KINDS: readonly DocumentKind[] = ['bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider'];
+/** Documents that carry an expiry date; it is required at upload. */
+export const EXPIRING_KINDS: readonly DocumentKind[] = ['drivers_licence', 'motorcycle_insurance', 'vehicle_licence', 'roadworthiness', 'passport'];
+/** Documents whose own number is recorded (sealed; staff see the last 4). */
+export const NUMBERED_KINDS: readonly DocumentKind[] = ['drivers_licence', 'motorcycle_insurance', 'vehicle_licence'];
+/** A camera photo must reach us within this long of being taken, so an old photo cannot be passed off as new. */
+export const MAX_CAPTURE_AGE_MS = 15 * 60_000;
+
+export interface UploadMeta {
+  /** The document's own number (licence number, policy number). */
+  number?: string | null;
+  /** YYYY-MM-DD. */
+  expiresOn?: string | null;
+  /** Camera photos: when and where the phone took it. */
+  capture?: { at: Date; lat: number; lng: number } | null;
+}
 export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 /** Uploads a customer can have waiting for review at once; stops one account filling the bucket. */
-export const MAX_PENDING_DOCUMENTS = 10;
+export const MAX_PENDING_DOCUMENTS = 16;
 
 export class DocumentError extends Error {
   constructor(
-    readonly code: 'not_found' | 'unsupported_type' | 'too_large' | 'empty' | 'duplicate' | 'too_many_pending' | 'already_reviewed' | 'own_document',
+    readonly code:
+      | 'not_found'
+      | 'unsupported_type'
+      | 'too_large'
+      | 'empty'
+      | 'duplicate'
+      | 'too_many_pending'
+      | 'already_reviewed'
+      | 'own_document'
+      | 'invalid_details'
+      | 'camera_required',
     message?: string,
   ) {
     super(message ?? code);
@@ -38,10 +81,19 @@ export interface CustomerDocument {
   uploadedAt: Date;
   reviewedAt: Date | null;
   reviewNote: string | null;
+  numberLast4: string | null;
+  expiresOn: string | null;
+  capturedAt: Date | null;
+  captureLat: number | null;
+  captureLng: number | null;
 }
 
 const COLUMNS = `id, kind, content_type AS "contentType", size_bytes AS "sizeBytes", status, uploaded_at AS "uploadedAt",
-                 reviewed_at AS "reviewedAt", review_note AS "reviewNote", replaced_at AS "replacedAt"`;
+                 reviewed_at AS "reviewedAt", review_note AS "reviewNote", replaced_at AS "replacedAt",
+                 number_last4 AS "numberLast4", to_char(expires_on, 'YYYY-MM-DD') AS "expiresOn",
+                 captured_at AS "capturedAt", capture_lat AS "captureLat", capture_lng AS "captureLng"`;
+
+const lagosDay = (d: Date) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
 
 /**
  * ID and supporting documents. Files go to a dedicated, encrypted store (not the contracts
@@ -49,17 +101,61 @@ const COLUMNS = `id, kind, content_type AS "contentType", size_bytes AS "sizeByt
  * against what was reviewed.
  */
 export class CustomerDocumentService {
+  private readonly numberKey: Buffer | null;
+
   constructor(
     private readonly pool: PoolLike,
     private readonly store: DocumentStore,
     private readonly clock: () => Date = () => new Date(),
-  ) {}
+    /** The field key; document numbers are sealed with a key derived from it. */
+    fieldKey: string | Buffer | null = null,
+  ) {
+    this.numberKey = fieldKey ? createHmac('sha256', fieldKey).update('document-number-encryption-v1').digest() : null;
+  }
 
-  async upload(personId: string, kind: DocumentKind, body: Buffer): Promise<CustomerDocument> {
+  /** Checks what came with the file, before anything is stored. */
+  private checkMeta(kind: DocumentKind, meta: UploadMeta, contentType: string) {
+    const now = this.clock();
+    const number = meta.number?.replace(/\s+/g, '').toUpperCase() || null;
+    if (NUMBERED_KINDS.includes(kind) && !number) throw new DocumentError('invalid_details', 'Enter the number printed on the document');
+    if (number && !/^[A-Z0-9/-]{4,30}$/.test(number)) throw new DocumentError('invalid_details', 'Enter the number exactly as printed (letters, numbers, - and /)');
+    if (number && !this.numberKey) throw new Error('Document numbers need the field key configured');
+
+    let expiresOn: string | null = null;
+    if (EXPIRING_KINDS.includes(kind)) {
+      if (!meta.expiresOn || !/^\d{4}-\d{2}-\d{2}$/.test(meta.expiresOn) || Number.isNaN(Date.parse(meta.expiresOn))) {
+        throw new DocumentError('invalid_details', 'Enter the expiry date printed on the document');
+      }
+      if (meta.expiresOn < lagosDay(now)) throw new DocumentError('invalid_details', 'This document has expired. Upload one that is still valid');
+      expiresOn = meta.expiresOn;
+    } else if (meta.expiresOn) {
+      throw new DocumentError('invalid_details', 'This document has no expiry date');
+    }
+
+    let capture: UploadMeta['capture'] = null;
+    if (CAMERA_KINDS.includes(kind)) {
+      const c = meta.capture;
+      if (!c || Number.isNaN(c.at.getTime()) || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) {
+        throw new DocumentError('camera_required', 'Take this photo with the camera in the app, with location on');
+      }
+      if (contentType === 'application/pdf') throw new DocumentError('unsupported_type', 'Take a photo');
+      const age = now.getTime() - c.at.getTime();
+      // A phone clock can run a little fast; a photo from the future or more than 15 minutes old is refused.
+      if (age < -2 * 60_000 || age > MAX_CAPTURE_AGE_MS) throw new DocumentError('camera_required', 'Take the photo again now, in the app');
+      if (Math.abs(c.lat) > 90 || Math.abs(c.lng) > 180) throw new DocumentError('camera_required', 'Turn location on and take the photo again');
+      capture = c;
+    } else if (meta.capture) {
+      throw new DocumentError('invalid_details', 'Only bike photos carry a location');
+    }
+    return { number, expiresOn, capture };
+  }
+
+  async upload(personId: string, kind: DocumentKind, body: Buffer, meta: UploadMeta = {}): Promise<CustomerDocument> {
     if (body.length === 0) throw new DocumentError('empty');
     if (body.length > MAX_DOCUMENT_BYTES) throw new DocumentError('too_large', 'Files can be at most 8 MB');
     const contentType = sniffType(body);
     if (!contentType) throw new DocumentError('unsupported_type', 'Upload a photo (JPEG or PNG) or a PDF');
+    const { number, expiresOn, capture } = this.checkMeta(kind, meta, contentType);
     const sha256 = createHash('sha256').update(body).digest('hex');
 
     const pending = await this.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM customer_document WHERE person_id = $1 AND status = 'submitted'`, [personId]);
@@ -90,9 +186,25 @@ export class CustomerDocumentService {
         // The old row leaves 'submitted' first (one pending per type); its pointer to the new
         // row is checked at commit.
         const { rows } = await tx.query<CustomerDocument>(
-          `INSERT INTO customer_document (id, person_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${COLUMNS}`,
-          [id, personId, kind, contentType, body.length, sha256, key, now],
+          `INSERT INTO customer_document (id, person_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_at,
+                                          number_enc, number_last4, expires_on, captured_at, capture_lat, capture_lng)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${COLUMNS}`,
+          [
+            id,
+            personId,
+            kind,
+            contentType,
+            body.length,
+            sha256,
+            key,
+            now,
+            number ? encrypt(this.numberKey!, number) : null,
+            number ? number.slice(-4) : null,
+            expiresOn,
+            capture?.at ?? null,
+            capture?.lat ?? null,
+            capture?.lng ?? null,
+          ],
         );
         await recordAudit(tx, {
           actorId: personId,
@@ -100,7 +212,8 @@ export class CustomerDocumentService {
           action: 'document.uploaded',
           subjectType: 'customer_document',
           subjectId: id,
-          details: { kind, sha256, ...(replaced.length ? { replaces: replaced.map((r) => r.id) } : {}) },
+          // The number itself never goes in the audit log.
+          details: { kind, sha256, expiresOn, ...(capture ? { capturedAt: capture.at.toISOString() } : {}), ...(replaced.length ? { replaces: replaced.map((r) => r.id) } : {}) },
         });
         return rows[0]!;
       });

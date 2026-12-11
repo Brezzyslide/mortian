@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from './App';
 import { setSession } from './api';
@@ -10,7 +10,7 @@ vi.mock('./native-location', () => ({ startTracking: tracking.start, stopTrackin
 type Reply = { status: number; body?: unknown };
 let handler: (path: string, init: RequestInit) => Reply | undefined;
 let calls: { method: string; path: string; body: unknown; auth: string | null }[];
-const uploads: { path: string; type: string; size: number }[] = [];
+const uploads: { path: string; type: string; size: number; headers?: Record<string, string> }[] = [];
 
 beforeEach(() => {
   calls = [];
@@ -23,7 +23,11 @@ beforeEach(() => {
       const path = url.replace('/v1', '');
       const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
       calls.push({ method: init.method ?? 'GET', path, body, auth: (init.headers as Record<string, string> | undefined)?.authorization ?? null });
-      if (init.body instanceof Blob) uploads.push({ path, type: (init.headers as Record<string, string>)['content-type']!, size: init.body.size });
+      if (init.body instanceof Blob) {
+        const h = init.headers as Record<string, string>;
+        const extra = Object.fromEntries(Object.entries(h).filter(([k]) => k.startsWith('x-')));
+        uploads.push({ path, type: h['content-type']!, size: init.body.size, ...(Object.keys(extra).length ? { headers: extra } : {}) });
+      }
       // Most tests are about other things: a BVN is on file unless a test says otherwise.
       const r = handler(path, init) ?? (path === '/me/kyc/bvn' ? { status: 200, body: { bvn: BVN_ON_FILE } } : { status: 404, body: { error: 'not_found' } });
       return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
@@ -298,9 +302,14 @@ describe('before handover', () => {
     await user.selectOptions(screen.getByLabelText('Document'), 'drivers_licence');
     const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'licence.jpg', { type: 'image/jpeg' });
     await user.upload(screen.getByLabelText('Photo or PDF'), photo);
+    // A licence needs its number and expiry date; they travel in headers, not the URL.
+    await user.type(screen.getByLabelText('Licence number'), 'abc12345678');
+    fireEvent.change(screen.getByLabelText('Expiry date'), { target: { value: '2030-06-30' } });
     await user.click(screen.getByRole('button', { name: 'Upload' }));
     expect(await screen.findByText('Uploaded. We will check it.')).toBeInTheDocument();
-    expect(uploads).toEqual([{ path: '/me/documents?kind=drivers_licence', type: 'image/jpeg', size: 7 }]);
+    expect(uploads).toEqual([
+      { path: '/me/documents?kind=drivers_licence', type: 'image/jpeg', size: 7, headers: { 'x-document-expires': '2030-06-30', 'x-document-number': 'ABC12345678' } },
+    ]);
     expect(await screen.findByText('Being checked')).toBeInTheDocument();
   });
 });
@@ -494,6 +503,17 @@ describe('tabs and the rider app', () => {
     instantRemainingTodayKobo: '5000000', instantFeeForAllKobo: '0', history: [],
   };
   const signedIn = () => setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+  const item = (key: string, state = 'missing', required = true) => ({ key, required, state, ok: state === 'accepted', expiresOn: null, note: null });
+  const ONBOARDING_FINANCED = { kind: 'financed', profile: null, vehicle: null, complete: false, items: [item('profile'), item('drivers_licence')] };
+  const ONBOARDING_OWN_BIKE = {
+    kind: 'own_bike',
+    profile: null,
+    vehicle: null,
+    complete: false,
+    items: ['profile', 'drivers_licence', 'vehicle', 'motorcycle_insurance', 'vehicle_licence', 'bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider']
+      .map((k) => item(k))
+      .concat(item('roadworthiness', 'missing', false)),
+  };
   function geolocate(ok = true) {
     vi.stubGlobal('navigator', {
       ...navigator,
@@ -688,6 +708,7 @@ describe('tabs and the rider app', () => {
       if (path === '/me/dispatch') return { status: 200, body: { live: true } };
       if (path === '/me/rider' && init.method === 'POST') return (rider = { ...RIDER, status: 'pending' }), { status: 201, body: rider };
       if (path === '/me/rider') return rider ? { status: 200, body: rider } : { status: 404, body: { error: 'not_a_rider' } };
+      if (path === '/me/rider/onboarding') return { status: 200, body: ONBOARDING_FINANCED };
       return undefined;
     };
     window.history.pushState({}, '', '/app/earnings');
@@ -699,7 +720,65 @@ describe('tabs and the rider app', () => {
     await user.type(screen.getByLabelText('Account reference'), '3456');
     await user.click(screen.getByRole('button', { name: 'Apply to ride' }));
     expect(calls.find((c) => c.path === '/me/rider' && c.method === 'POST')?.body).toEqual({ kind: 'financed', financeReference: 'FA-123456' });
-    expect(await screen.findByRole('heading', { name: 'We are checking your application' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Finish your rider application' })).toBeInTheDocument();
+    expect(screen.getByText('2 things left to do. You can stop and come back any time.')).toBeInTheDocument();
+  });
+
+  it('a new rider fills in their details, agrees to the terms, and takes bike photos with the camera', async () => {
+    const user = userEvent.setup();
+    signedIn();
+    geolocate();
+    let saved: unknown = null;
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch') return { status: 200, body: { live: true } };
+      if (path === '/me/rider') return { status: 200, body: { ...RIDER, status: 'pending' } };
+      if (path === '/me/rider/onboarding') return { status: 200, body: ONBOARDING_OWN_BIKE };
+      if (path === '/me/rider/profile' && init.method === 'PUT') return (saved = JSON.parse(init.body as string)), { status: 204 };
+      if (path.startsWith('/me/documents?kind=bike_front')) return { status: 201, body: { id: 'p1' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/earnings');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: /Your details/ }));
+    await user.type(screen.getByLabelText('Street and house number'), '4 Ada Close');
+    await user.type(screen.getByLabelText('Area'), 'Mararaba');
+    await user.type(screen.getByLabelText('Landmark'), 'Opposite the mosque');
+    await user.type(screen.getByLabelText('Local government area'), 'Karu');
+    await user.type(screen.getByLabelText('Years riding a motorcycle'), '4');
+    const [gName, eName] = screen.getAllByLabelText('Full name');
+    const [gPhone, ePhone] = screen.getAllByLabelText('Phone');
+    await user.type(gName!, 'Musa Bello');
+    await user.type(gPhone!, '08031112222');
+    await user.type(screen.getByLabelText('How you know them'), 'Uncle');
+    await user.type(screen.getByLabelText('Their address'), '6 Ada Close');
+    await user.type(eName!, 'Amina Bello');
+    await user.type(ePhone!, '08033334444');
+    await user.type(screen.getByLabelText('Relationship'), 'Sister');
+    const save = screen.getByRole('button', { name: 'Save my details' });
+    expect(save).toBeDisabled(); // nothing is saved until both agreements are ticked
+    await user.click(screen.getByLabelText(/I accept the rider terms/));
+    expect(save).toBeDisabled();
+    await user.click(screen.getByLabelText(/my location is shared while I am online/));
+    await user.click(save);
+    await waitFor(() => expect(saved).toMatchObject({ yearsRiding: 4, acceptTerms: true, acceptLocation: true, guarantor: { phone: '08031112222' }, dispatchWith: null }));
+
+    await user.click(await screen.findByRole('button', { name: /Photo: front, plate readable/ }));
+    const taken = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9])], 'front.jpg', { type: 'image/jpeg', lastModified: Date.parse('2026-12-12T08:59:30Z') });
+    const input = screen.getByLabelText('Take photo') as HTMLInputElement;
+    expect(input).toHaveAttribute('capture', 'environment');
+    uploads.length = 0;
+    await user.upload(input, taken);
+    await waitFor(() =>
+      expect(uploads).toEqual([
+        {
+          path: '/me/documents?kind=bike_front',
+          type: 'image/jpeg',
+          size: 5,
+          headers: { 'x-capture-at': '2026-12-12T08:59:30.000Z', 'x-capture-lat': '9.03', 'x-capture-lng': '7.6' },
+        },
+      ]),
+    );
   });
 
   it('before deliveries open, no one is invited to ride', async () => {

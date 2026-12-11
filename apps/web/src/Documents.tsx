@@ -30,7 +30,11 @@ export function Documents() {
   const [docs, setDocs] = useState<Doc[] | null>(null);
   const [kind, setKind] = useState('national_id');
   const [file, setFile] = useState<File | null>(null);
+  const [number, setNumber] = useState('');
+  const [expires, setExpires] = useState('');
   const [sent, setSent] = useState(false);
+  const needsExpiry = kind === 'drivers_licence' || kind === 'passport';
+  const needsNumber = kind === 'drivers_licence';
   const a = useAction();
   const load = useCallback(() => {
     api<{ documents: Doc[] }>('/me/documents').then((r) => setDocs(r.documents)).catch(() => setDocs([]));
@@ -41,7 +45,8 @@ export function Documents() {
     <div className="panel">
       <h2>Your documents</h2>
       <p className="small muted">We need a photo of your ID before we can approve an application. Make sure all four corners and the text are clear. Uploading the same type again replaces one that is still being checked.</p>
-      {docs?.map((d) => (
+      {/* Rider documents (bike papers and photos) are shown with the rider checklist instead. */}
+      {docs?.filter((d) => d.kind in DOC_KIND).map((d) => (
         <div key={d.id} className="doc-row">
           <div className="row">
             <span>{DOC_KIND[d.kind] ?? d.kind}</span>
@@ -55,8 +60,13 @@ export function Documents() {
           e.preventDefault();
           if (!file) return;
           void a.run(async () => {
-            await uploadFile(`/me/documents?kind=${kind}`, await shrinkImage(file));
+            await uploadFile(`/me/documents?kind=${kind}`, await shrinkImage(file), {
+              ...(needsExpiry ? { 'x-document-expires': expires } : {}),
+              ...(needsNumber ? { 'x-document-number': number } : {}),
+            });
             setFile(null);
+            setNumber('');
+            setExpires('');
             setSent(true);
             (e.target as HTMLFormElement).reset();
             load();
@@ -73,6 +83,18 @@ export function Documents() {
             ))}
           </select>
         </label>
+        {needsNumber && (
+          <label>
+            Licence number
+            <input value={number} onChange={(e) => setNumber(e.target.value.toUpperCase())} autoComplete="off" required />
+          </label>
+        )}
+        {needsExpiry && (
+          <label>
+            Expiry date
+            <input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} required />
+          </label>
+        )}
         <label>
           Photo or PDF
           <input type="file" accept="image/jpeg,image/png,application/pdf" capture="environment" onChange={(e) => (setFile(e.target.files?.[0] ?? null), setSent(false))} />

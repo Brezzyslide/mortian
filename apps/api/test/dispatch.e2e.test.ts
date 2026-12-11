@@ -121,18 +121,59 @@ describe('dispatch over HTTP', () => {
     expect(paid.payUrl).toBeNull(); // paid: the link is no longer offered
   });
 
-  it('a rider is activated only after their licence is accepted, then takes, picks up and delivers the job', async () => {
+  it('a rider completes onboarding in the app, staff approve each item, then they take, pick up and deliver the job', async () => {
     await http.get('/v1/rider/jobs/available').set(bearer('rider')).expect(404);
     await http.post('/v1/me/rider').set(bearer('rider')).send({ kind: 'own_bike' }).expect(201);
     const pending = await http.get('/v1/admin/dispatch/riders?status=pending').set(bearer('ops')).expect(200);
     const me = pending.body.riders[0];
     expect(me).toMatchObject({ status: 'pending', licenceAccepted: false });
-    expect((await http.post(`/v1/admin/dispatch/riders/${me.personId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'looks fine' }).expect(409)).body.error).toBe('licence_not_accepted');
+    const refused = await http.post(`/v1/admin/dispatch/riders/${me.personId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'looks fine' }).expect(409);
+    expect(refused.body.error).toBe('onboarding_incomplete');
 
-    const doc = await http.post('/v1/me/documents?kind=drivers_licence').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg).expect(201);
-    await http.post(`/v1/admin/documents/${doc.body.id}/review`).set(bearer('uw')).send({ decision: 'accepted' }).expect(200);
+    // The rider's details: agreements must be ticked.
+    const profile = {
+      addressLine: '4 Ada Close', area: 'Mararaba', landmark: 'Opposite the mosque', lga: 'Karu', state: 'Nasarawa',
+      yearsRiding: 4, dispatchBefore: false, androidPhone: true,
+      guarantor: { name: 'Musa Bello', phone: '08031112222', relationship: 'Uncle', address: '6 Ada Close' },
+      emergency: { name: 'Amina Bello', phone: '08033334444', relationship: 'Sister' },
+      acceptTerms: true, acceptLocation: true,
+    };
+    await http.put('/v1/me/rider/profile').set(bearer('rider')).send({ ...profile, acceptTerms: false }).expect(400);
+    await http.put('/v1/me/rider/profile').set(bearer('rider')).send(profile).expect(204);
+    await http.put('/v1/me/rider/vehicle').set(bearer('rider')).send({ plate: 'KRU 123 AB', make: 'Bajaj', model: 'Boxer', year: 2022, colour: 'Red', hasBox: true }).expect(204);
+
+    // Documents: numbers and dates in headers (never the URL); photos from the camera step.
+    const up = (kind: string, headers: Record<string, string>, tag: string) => {
+      let r = http.post(`/v1/me/documents?kind=${kind}`).set(bearer('rider')).set('content-type', 'image/jpeg');
+      for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
+      return r.send(Buffer.concat([jpeg, Buffer.from(tag)]));
+    };
+    expect((await up('drivers_licence', {}, 'l0').expect(422)).body.error).toBe('invalid_details');
+    expect((await up('bike_front', {}, 'f0').expect(422)).body.error).toBe('camera_required');
+    const ids: string[] = [];
+    const papers = { 'x-document-expires': '2030-06-30' };
+    ids.push((await up('drivers_licence', { ...papers, 'x-document-number': 'ABJ12345678' }, 'l1').expect(201)).body.id);
+    ids.push((await up('motorcycle_insurance', { ...papers, 'x-document-number': 'POL-998877' }, 'i1').expect(201)).body.id);
+    ids.push((await up('vehicle_licence', { ...papers, 'x-document-number': 'VL-445566' }, 'v1').expect(201)).body.id);
+    const cam = { 'x-capture-at': new Date().toISOString(), 'x-capture-lat': '9.0333', 'x-capture-lng': '7.5833' };
+    for (const k of ['bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider']) ids.push((await up(k, cam, k).expect(201)).body.id);
+
+    const mine = await http.get('/v1/me/rider/onboarding').set(bearer('rider')).expect(200);
+    expect(mine.body).toMatchObject({ kind: 'own_bike', complete: false });
+    expect(mine.body.items.find((i: { key: string }) => i.key === 'drivers_licence')).toMatchObject({ state: 'submitted' });
+
+    // Dispatch staff review the rider's items; finance cannot.
+    await http.get(`/v1/admin/dispatch/riders/${me.personId}/onboarding`).set(bearer('fin')).expect(403);
+    const review = await http.get(`/v1/admin/dispatch/riders/${me.personId}/onboarding`).set(bearer('ops')).expect(200);
+    expect(review.body.vehicle).toMatchObject({ plate: 'KRU123AB' });
+    expect(review.body.documents.find((d: { kind: string }) => d.kind === 'drivers_licence')).toMatchObject({ numberLast4: '5678', expiresOn: '2030-06-30' });
+    expect(JSON.stringify(review.body)).not.toContain('ABJ12345678');
+    await http.get(`/v1/admin/dispatch/riders/${me.personId}/documents/${ids[0]}/file`).set(bearer('ops')).expect(200);
+    await http.post(`/v1/admin/dispatch/riders/${me.personId}/documents/${ids[0]}/review`).set(bearer('ops')).send({ decision: 'rejected', note: 'no' }).expect(400);
+    for (const id of ids) await http.post(`/v1/admin/dispatch/riders/${me.personId}/documents/${id}/review`).set(bearer('ops')).send({ decision: 'accepted' }).expect(200);
+
     await http.post(`/v1/admin/dispatch/riders/${me.personId}/decision`).set(bearer('fin')).send({ decision: 'active', note: 'looks fine' }).expect(403);
-    await http.post(`/v1/admin/dispatch/riders/${me.personId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'Licence checked' }).expect(204);
+    await http.post(`/v1/admin/dispatch/riders/${me.personId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'All items checked' }).expect(204);
 
     await http.post('/v1/rider/online').set(bearer('rider')).send({ online: true, lat: 9.035, lng: 7.585 }).expect(204);
     const avail = await http.get('/v1/rider/jobs/available').set(bearer('rider')).expect(200);

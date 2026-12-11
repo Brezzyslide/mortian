@@ -103,7 +103,7 @@ describe('the phone apps', () => {
       expect(pre.status).toBe(204);
       expect(pre.headers['access-control-allow-origin']).toBe(origin);
       expect(pre.headers['access-control-allow-credentials']).toBeUndefined();
-      expect(pre.headers['access-control-allow-headers']).toBe('authorization,content-type');
+      expect(pre.headers['access-control-allow-headers']).toBe('authorization,content-type,x-document-number,x-document-expires,x-capture-at,x-capture-lat,x-capture-lng');
     }
     const got = await http.get('/v1/products').set('Origin', 'https://localhost').expect(200);
     expect(got.headers['access-control-allow-origin']).toBe('https://localhost');

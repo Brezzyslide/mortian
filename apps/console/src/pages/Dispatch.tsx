@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { ErrorBox, Notice, Page, useAction, useLoad } from '../components/ui';
 import { bps, dateTime, naira, toKobo } from '../format';
+import { ITEM_LABEL, RiderReview } from './RiderReview';
 
 interface Rider {
   personId: string;
@@ -14,6 +15,9 @@ interface Rider {
   phone: string | null;
   financeReference: string | null;
   licenceAccepted: boolean;
+  itemsWaiting: number;
+  autoSuspendedFor: string | null;
+  graceUntil: string | null;
   appliedAt: string;
   lastSeenAt: string | null;
 }
@@ -35,7 +39,10 @@ export function Riders() {
         </select>
       }
     >
-      <p className="muted">A rider can be activated once their driver's licence has been accepted on the Documents panel (by an underwriter or manager).</p>
+      <p className="muted">
+        Open a rider to check their details, bike and documents item by item. A rider can be activated once every required item is approved. Riders are suspended
+        automatically when a required document expires, and restored when its replacement is approved.
+      </p>
       <ErrorBox error={error} />
       {data?.riders.length === 0 && <p className="muted">No riders here.</p>}
       {data && data.riders.length > 0 && (
@@ -44,7 +51,7 @@ export function Riders() {
             <tr>
               <th>Rider</th>
               <th>Bike</th>
-              <th>Licence</th>
+              <th>Checks</th>
               <th>Status</th>
               <th>Last seen</th>
               <th />
@@ -65,6 +72,7 @@ function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
   const { can } = useAuth();
   const [note, setNote] = useState('');
   const [open, setOpen] = useState(false);
+  const [review, setReview] = useState(r.status === 'pending' && r.itemsWaiting > 0);
   const action = useAction();
   const decide = (decision: 'active' | 'suspended') =>
     action.run(() => api(`/admin/dispatch/riders/${r.personId}/decision`, { body: { decision, note } })).then((ok) => ok && (setNote(''), onDone()));
@@ -77,7 +85,11 @@ function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
           <div className="muted">{r.phone}</div>
         </td>
         <td>{r.kind === 'financed' ? `Financed (${r.financeReference})` : 'Own bike'}</td>
-        <td>{r.licenceAccepted ? <span className="badge good">accepted</span> : <span className="badge warn">not yet</span>}</td>
+        <td>
+          {r.itemsWaiting > 0 ? <span className="badge warn">{r.itemsWaiting} to review</span> : <span className="muted">nothing waiting</span>}
+          {r.autoSuspendedFor && <div className="small bad-text">auto-suspended: {ITEM_LABEL[r.autoSuspendedFor] ?? r.autoSuspendedFor}</div>}
+          {r.graceUntil && <div className="small muted">old approval, grace until {dateTime(r.graceUntil)}</div>}
+        </td>
         <td>
           <span className={`badge ${RIDER_TONE[r.status]}`}>{r.status}</span> {r.online && <span className="badge good">online</span>}
         </td>
@@ -88,7 +100,7 @@ function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
               <>
                 <input aria-label={`Note for ${r.reference}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" style={{ width: 140 }} />
                 {r.status !== 'active' && (
-                  <button disabled={action.busy || !r.licenceAccepted || note.trim().length < 3} onClick={() => void decide('active')}>
+                  <button disabled={action.busy || note.trim().length < 3} onClick={() => void decide('active')}>
                     Activate
                   </button>
                 )}
@@ -99,6 +111,9 @@ function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
                 )}
               </>
             )}
+            <button className="secondary" onClick={() => setReview(!review)}>
+              {review ? 'Hide checks' : 'Checks'}
+            </button>
             {r.status !== 'pending' && (
               <button className="secondary" onClick={() => setOpen(!open)}>
                 {open ? 'Close' : 'Commission owed'}
@@ -108,6 +123,13 @@ function RiderRow({ r, onDone }: { r: Rider; onDone: () => void }) {
           <ErrorBox error={action.error} />
         </td>
       </tr>
+      {review && (
+        <tr>
+          <td colSpan={6}>
+            <RiderReview personId={r.personId} riderName={r.fullName} onChanged={onDone} />
+          </td>
+        </tr>
+      )}
       {open && (
         <tr>
           <td colSpan={6}>

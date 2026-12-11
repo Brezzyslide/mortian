@@ -1,3 +1,4 @@
+import { RiderOnboarding } from './RiderOnboarding';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, NoticeError, api } from './api';
 import { DeliveriesBlock } from './Deliveries';
@@ -98,7 +99,7 @@ function useDispatchLive(): boolean | null {
 }
 
 /** The phone's position. Jobs need it: online status, pickup and delivery are all checked against it. */
-function position(): Promise<{ lat: number; lng: number }> {
+export function position(): Promise<{ lat: number; lng: number }> {
   return new Promise((ok, fail) => {
     if (!navigator.geolocation) return fail(new NoticeError('This phone cannot share its location, so it cannot take jobs.'));
     navigator.geolocation.getCurrentPosition(
@@ -334,15 +335,14 @@ export function EarningsTab({ go }: { go: (p: string) => void }) {
       {rider === null && live === false && <p className="small muted">Riding with us opens soon.</p>}
       {rider === null && live && <BecomeRider onDone={reload} />}
       {rider?.status === 'pending' && (
-        <div className="panel">
-          <h2>We are checking your application</h2>
-          <p className="small">{rider.statusNote ?? "Upload a clear photo of your driver's licence so we can approve you. We will send an SMS when you can start."}</p>
-          <button className="secondary" onClick={() => go('/app/profile')}>
-            Upload documents
-          </button>
-        </div>
+        <>
+          {rider.statusNote && <p className="small">{rider.statusNote}</p>}
+          <RiderOnboarding onChanged={reload} />
+        </>
       )}
       {rider && rider.status !== 'pending' && <RiderEarnings />}
+      {/* Renewals: a licence or insurance nearing expiry, or bike photos due again. */}
+      {rider && rider.status !== 'pending' && <RiderOnboarding onChanged={reload} />}
     </section>
   );
 }

@@ -156,8 +156,8 @@ describe('customer look-up', () => {
   });
 
   it('shows ID documents (including replaced uploads) only to roles that review them', async () => {
-    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg('pp1')).expect(201);
-    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg('pp2')).expect(201);
+    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').send(jpeg('pp1')).expect(201);
+    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').send(jpeg('pp2')).expect(201);
     const uw = await http.get(`/v1/admin/customers/${riderId}`).set(bearer('uw')).expect(200);
     const passports = uw.body.documents.filter((d: { kind: string }) => d.kind === 'passport');
     expect(passports.map((d: { status: string }) => d.status).sort()).toEqual(['replaced', 'submitted']);

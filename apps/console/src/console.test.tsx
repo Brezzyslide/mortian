@@ -473,28 +473,85 @@ describe('approve on a tier', () => {
 });
 
 describe('dispatch screens', () => {
-  it('a rider cannot be activated until their licence is accepted, and a note is required', async () => {
+  it('a rider is activated with a note; the API refuses while items are still to approve, and says which', async () => {
     const user = userEvent.setup();
     setTokens(null);
     sessionStorage.setItem('console.refresh', 'r');
+    const base = { kind: 'own_bike', online: false, phone: '+2348060000001', financeReference: null, licenceAccepted: false, appliedAt: '2026-11-24T09:00:00Z', lastSeenAt: null, autoSuspendedFor: null, graceUntil: null };
     const riders = [
-      { personId: 'p1', reference: 'R-00001', kind: 'own_bike', status: 'pending', online: false, fullName: 'Musa Rider', phone: '+2348060000001', financeReference: null, licenceAccepted: false, appliedAt: '2026-11-24T09:00:00Z', lastSeenAt: null },
-      { personId: 'p2', reference: 'R-00002', kind: 'financed', status: 'pending', online: false, fullName: 'Bola Rider', phone: '+2348060000002', financeReference: 'FA-000004', licenceAccepted: true, appliedAt: '2026-11-24T09:00:00Z', lastSeenAt: null },
+      { ...base, personId: 'p1', reference: 'R-00001', status: 'pending', fullName: 'Musa Rider', itemsWaiting: 0 },
+      { ...base, personId: 'p2', reference: 'R-00002', kind: 'financed', status: 'suspended', fullName: 'Bola Rider', financeReference: 'FA-000004', itemsWaiting: 0, autoSuspendedFor: 'drivers_licence' },
     ];
     handler = (url) =>
       url === '/v1/auth/refresh'
         ? { status: 200, body: { accessToken: jwt({ sub: 'ops', kind: 'staff', mfa: true, roles: ['dispatch_ops'] }), refreshToken: 'r2' } }
-        : url.startsWith('/v1/admin/dispatch/riders?') ? { status: 200, body: { riders } } : { status: 204 };
+        : url.startsWith('/v1/admin/dispatch/riders?')
+          ? { status: 200, body: { riders } }
+          : url === '/v1/admin/dispatch/riders/p1/decision'
+            ? { status: 409, body: { error: 'onboarding_incomplete', message: 'Still to approve: profile, drivers_licence' } }
+            : { status: 204 };
     window.history.pushState({}, '', '/console/riders');
     render(<App />);
     expect(await screen.findByText('Financed (FA-000004)')).toBeInTheDocument();
-    const [noLicence, ready] = screen.getAllByRole('button', { name: 'Activate' });
+    expect(screen.getByText("auto-suspended: Driver's licence")).toBeInTheDocument();
+    const [activate] = screen.getAllByRole('button', { name: 'Activate' });
+    expect(activate).toBeDisabled(); // a note is required
     await user.type(screen.getByLabelText('Note for R-00001'), 'checked');
-    expect(noLicence).toBeDisabled();
-    expect(ready).toBeDisabled(); // no note yet
-    await user.type(screen.getByLabelText('Note for R-00002'), 'Licence checked');
-    await user.click(ready!);
-    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/riders/p2/decision']).toEqual({ decision: 'active', note: 'Licence checked' }));
+    await user.click(activate!);
+    expect(await screen.findByText(/Still to approve: profile, drivers_licence/)).toBeInTheDocument();
+  });
+
+  it('staff open a rider’s checks, see the bike and where each photo was taken, and reject with a reason the rider sees', async () => {
+    const user = userEvent.setup();
+    setTokens(null);
+    sessionStorage.setItem('console.refresh', 'r');
+    const rider = { personId: 'p1', reference: 'R-00001', kind: 'own_bike', status: 'pending', online: false, fullName: 'Musa Rider', phone: '+2348060000001', financeReference: null, licenceAccepted: false, itemsWaiting: 2, autoSuspendedFor: null, graceUntil: null, appliedAt: '2026-11-24T09:00:00Z', lastSeenAt: null };
+    const item = (key: string, state: string) => ({ key, required: key !== 'roadworthiness', state, ok: state === 'accepted', expiresOn: null, note: null });
+    const onboarding = {
+      kind: 'own_bike',
+      complete: false,
+      missing: ['drivers_licence', 'bike_front'],
+      profile: {
+        addressLine: '4 Ada Close', area: 'Mararaba', landmark: 'Opposite the mosque', lga: 'Karu', state: 'Nasarawa', yearsRiding: 4, dispatchBefore: false, dispatchWith: null, androidPhone: true,
+        guarantorName: 'Musa Bello', guarantorPhone: '+2348031112222', guarantorRelationship: 'Uncle', guarantorAddress: '6 Ada Close',
+        emergencyName: 'Amina Bello', emergencyPhone: '+2348033334444', emergencyRelationship: 'Sister',
+        termsVersion: 'rider-terms-v1', termsAcceptedAt: '2026-12-10T09:00:00Z', locationConsentAt: '2026-12-10T09:00:00Z',
+      },
+      vehicle: { plate: 'KRU123AB', make: 'Bajaj', model: 'Boxer', year: 2022, colour: 'Red', hasBox: true },
+      items: [item('profile', 'accepted'), item('drivers_licence', 'submitted'), item('vehicle', 'accepted'), item('bike_front', 'submitted'), item('roadworthiness', 'missing')],
+      documents: [
+        { id: 'd1', kind: 'drivers_licence', contentType: 'image/jpeg', status: 'submitted', uploadedAt: '2026-12-10T09:00:00Z', reviewNote: null, numberLast4: '5678', expiresOn: '2030-06-30', capturedAt: null, captureLat: null, captureLng: null },
+        { id: 'd2', kind: 'bike_front', contentType: 'image/jpeg', status: 'submitted', uploadedAt: '2026-12-10T09:05:00Z', reviewNote: null, numberLast4: null, expiresOn: null, capturedAt: '2026-12-10T09:04:30Z', captureLat: 9.0333, captureLng: 7.5833 },
+      ],
+    };
+    handler = (url) =>
+      url === '/v1/auth/refresh'
+        ? { status: 200, body: { accessToken: jwt({ sub: 'ops', kind: 'staff', mfa: true, roles: ['dispatch_ops'] }), refreshToken: 'r2' } }
+        : url.startsWith('/v1/admin/dispatch/riders?')
+          ? { status: 200, body: { riders: [rider] } }
+          : url === '/v1/admin/dispatch/riders/p1/onboarding'
+            ? { status: 200, body: onboarding }
+            : url.endsWith('/file')
+              ? { status: 200, body: {} }
+              : { status: 200, body: {} };
+    window.history.pushState({}, '', '/console/riders');
+    render(<App />);
+    // A pending rider with items waiting opens on their checks.
+    expect(await screen.findByText('KRU123AB')).toBeInTheDocument();
+    expect(screen.getByText(/the plate in the photos is KRU123AB/)).toBeInTheDocument();
+    expect(screen.getByText(/Musa Bello \(Uncle\)/)).toBeInTheDocument();
+    expect(screen.getByText(/No\. …5678/)).toBeInTheDocument();
+    expect(screen.getByText(/at 9\.0333, 7\.5833/)).toBeInTheDocument();
+    const [licence] = screen.getAllByRole('button', { name: 'Review' });
+    await user.click(licence!);
+    const reject = await screen.findByRole('button', { name: 'Reject' });
+    expect(reject).toBeDisabled(); // a reason is required
+    await user.selectOptions(screen.getByLabelText('Reason (to reject)'), 'Wrong licence class (must cover motorcycles)');
+    await user.type(screen.getByLabelText('Note for the rider'), 'Get class A');
+    await user.click(reject);
+    await waitFor(() =>
+      expect(bodies['POST /v1/admin/dispatch/riders/p1/documents/d1/review']).toEqual({ decision: 'rejected', note: 'Wrong licence class (must cover motorcycles). Get class A' }),
+    );
   });
 });
 
