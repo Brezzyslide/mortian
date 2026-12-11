@@ -19,7 +19,8 @@ export async function createApp(config = loadConfig(), overrides: Parameters<typ
     origin: config.NATIVE_APP_ORIGINS,
     credentials: false,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['authorization', 'content-type'],
+    // Document details (number, expiry, camera capture) travel in headers so they stay out of access logs.
+    allowedHeaders: ['authorization', 'content-type', 'x-document-number', 'x-document-expires', 'x-capture-at', 'x-capture-lat', 'x-capture-lng'],
     maxAge: 600,
   });
   app.useBodyParser('json', { limit: '100kb' });

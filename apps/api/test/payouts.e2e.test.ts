@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { SandboxCollections, SandboxMessaging, SandboxPayouts } from '@project/adapters';
-import { dsp } from '@project/dispatch';
+import { dsp, seedOnboardedRiderForTests } from '@project/dispatch';
 import { kobo } from '@project/domain';
 import { postEntry } from '@project/ledger';
 import { PAYOUTS } from '../src/infra.module.js';
@@ -71,7 +71,6 @@ afterAll(async () => {
 });
 
 
-const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('licence photo')]);
 
 describe('rider payouts over HTTP', () => {
   let riderRef: string;
@@ -80,10 +79,12 @@ describe('rider payouts over HTTP', () => {
   it('setup: an active rider with ₦20,000 earned, and payout rules seeded', async () => {
     await http.post('/v1/me/profile').set(bearer('rider')).send({ fullName: 'Bola Rider' }).expect(200);
     await http.post('/v1/me/rider').set(bearer('rider')).send({ kind: 'own_bike' }).expect(201);
-    const doc = await http.post('/v1/me/documents?kind=drivers_licence').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg).expect(201);
-    await http.post(`/v1/admin/documents/${doc.body.id}/review`).set(bearer('uw')).send({ decision: 'accepted' }).expect(200);
     const pending = await http.get('/v1/admin/dispatch/riders?status=pending').set(bearer('ops')).expect(200);
-    await http.post(`/v1/admin/dispatch/riders/${pending.body.riders[0].personId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'licence checked' }).expect(204);
+    const riderId = pending.body.riders[0].personId as string;
+    // Onboarding itself is covered in dispatch.e2e; here the rider just needs to be complete.
+    const reviewer = (await db.pool.query(`SELECT id FROM person WHERE email IS NOT NULL LIMIT 1`)).rows[0].id;
+    await seedOnboardedRiderForTests(db.pool, riderId, reviewer);
+    await http.post(`/v1/admin/dispatch/riders/${riderId}/decision`).set(bearer('ops')).send({ decision: 'active', note: 'checks done' }).expect(204);
     riderRef = (await http.get('/v1/me/rider').set(bearer('rider')).expect(200)).body.reference;
     await postEntry(db.pool, {
       idempotencyKey: `e2e-earn:${riderRef}`, source: 'system', actorId: 'test', occurredAt: new Date(), description: 'deliveries',

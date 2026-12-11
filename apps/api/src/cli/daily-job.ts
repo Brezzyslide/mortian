@@ -7,7 +7,7 @@
  * the API's Sandbox SMS inbox: use console → Test clock → Run nightly job to see them.)
  */
 import { SandboxPayouts } from '@project/adapters';
-import { PayoutService } from '@project/dispatch';
+import { PayoutService, RiderOnboardingService } from '@project/dispatch';
 import { ArrearsService, LendingService } from '@project/finance';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
@@ -26,12 +26,21 @@ const lending = new LendingService(pool, now, {
 const arrears = new ArrearsService(pool, lending, messaging, now);
 // Same adapters as the API: swapped for the real provider together.
 const payouts = new PayoutService(pool, new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET), messaging, now);
+const riders = new RiderOnboardingService(pool, messaging, now);
 
 try {
   const r = await arrears.runDaily();
   console.log(JSON.stringify({ job: 'daily-arrears', ...r }));
 } catch (err) {
   console.error(JSON.stringify({ job: 'daily-arrears', error: (err as Error).message }));
+  process.exitCode = 1;
+}
+// Rider documents: expiry reminders, then suspend riders whose required items have lapsed.
+try {
+  const r = await riders.runDaily();
+  console.log(JSON.stringify({ job: 'daily-rider-documents', ...r }));
+} catch (err) {
+  console.error(JSON.stringify({ job: 'daily-rider-documents', error: (err as Error).message }));
   process.exitCode = 1;
 }
 // Independent of arrears: a failure in one must not stop the other. Does nothing except on the payout weekday.

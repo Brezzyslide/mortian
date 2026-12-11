@@ -5,8 +5,29 @@ Customers book deliveries; riders take them; the fare is settled in the **dispat
 ## Riders
 
 - Any customer can apply to ride: **own bike**, or **financed** (naming their ride-to-own account, which must be active or in arrears, i.e. the bike is with them).
-- Operations (`dispatch_ops`) or a manager activates a rider. **Activation needs an accepted driver's licence** (uploaded in the app, accepted by an underwriter or manager on the Documents panel). Staff never activate themselves.
+- Operations (`dispatch_ops`) or a manager activates a rider. **Activation needs every required onboarding item approved** (below). Staff never activate themselves.
 - A financed rider cannot go online once their account is repossessed, closed or otherwise not active.
+
+### Onboarding
+
+The rider completes a checklist in the app (Earnings tab); staff review it item by item in **Console → Riders → Checks**. The rules live in one place, `evaluateChecklist` in `packages/dispatch/src/onboarding.ts`, used by the app, the console, approval and the nightly check.
+
+| Item | Own bike | Financed | Expires |
+| --- | --- | --- | --- |
+| Details: address, landmark, experience, guarantor, emergency contact, rider terms, location consent | Required | Required | No |
+| Driver's licence: number (sealed, last 4 shown), expiry, photo | Required | Required | Yes |
+| Bike details: plate, make, model, year, colour, delivery box | Required | Not needed | No |
+| Third-party motor insurance: policy number, expiry | Required | Not needed (ours) | Yes |
+| Vehicle licence / proof of ownership: number, expiry | Required | Not needed | Yes |
+| Bike photos: front (plate readable), left, right, tyres, rider with bike | Required | Not needed | Retake after 12 months, 30 days' grace |
+| Roadworthiness certificate | Optional | Not needed | Shown to staff only; never suspends |
+
+- **Photos** are taken in the app's camera step. The API refuses one without a location, or taken more than 15 minutes before upload (a gallery photo has its original time). On a web browser the camera step is a strong hint, not a guarantee; the time check is what enforces it.
+- **Document numbers, expiry dates and photo locations** travel in request headers, never the URL, so they stay out of access logs. Numbers are encrypted with a key derived from the field key.
+- **Reviews:** staff approve, or reject with a reason from a list plus a note; the rider sees it and redoes only that item. Every view and decision is audited.
+- **Nightly check** (`daily-job`, and `POST /admin/dispatch/riders/run-checks` for super admins): texts the rider 30, 7 and 1 days before a licence, insurance or vehicle licence expires (once each), then suspends an active rider whose required item has lapsed, recording which (`auto_suspended_for`). When staff approve the replacement, the rider is restored automatically. A suspension made by staff is never lifted automatically.
+- **Riders approved before these checks** (active when the migration ran) keep riding for 14 days (`onboarding_grace_until`), then are suspended until their checklist is complete.
+- **One bike, one rider:** a plate can be on one current rider at a time; a new bike retires the old record.
 - Online riders send their location; they see open jobs whose pickup is within the job radius, nearest first.
 
 Assumptions taken (not confirmed): both financed and own-bike riders can ride, with no priority between them.

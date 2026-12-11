@@ -4,6 +4,7 @@ import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapt
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { accountBalance, bookNet } from '@project/ledger';
 import { DispatchService, dsp, fareFor, PLACEHOLDER_PRICING, QUOTE_TTL_MS } from './service.js';
+import { seedOnboardedRiderForTests } from './testing.js';
 import { CASH_OVERAGE, CASH_SHORTAGE, OFFICE_DEPOSITS, OfficeCashCountService, OfficeCashService } from './office-cash.js';
 
 let db: TestDatabase;
@@ -42,12 +43,8 @@ async function person(name: string) {
 async function activeRider(name = 'Rider') {
   const id = await person(name);
   await svc.applyAsRider(id, { kind: 'own_bike' });
-  await db.pool.query(
-    `INSERT INTO customer_document (person_id, kind, content_type, size_bytes, sha256, storage_key, status, reviewed_by, reviewed_at)
-     VALUES ($1, 'drivers_licence', 'image/jpeg', 10, $2, $3, 'accepted', $4, now())`,
-    [id, randomBytes(32).toString('hex'), `kyc/${id}/${n}.jpg`, staff],
-  );
-  await svc.decideRider(id, staff, 'active', 'licence checked');
+  await seedOnboardedRiderForTests(db.pool, id, staff, { capturedAt: now });
+  await svc.decideRider(id, staff, 'active', 'checks done');
   await svc.setOnline(id, true, NEAR);
   return id;
 }
@@ -96,12 +93,12 @@ describe('pricing', () => {
 });
 
 describe('riders', () => {
-  it('need an accepted driver’s licence to be activated, by someone else', async () => {
+  it('need every onboarding item approved to be activated, by someone else', async () => {
     const id = await person('New Rider');
     await svc.applyAsRider(id, { kind: 'own_bike' });
     await expect(svc.applyAsRider(id, { kind: 'own_bike' })).rejects.toMatchObject({ code: 'already_rider' });
     await expect(svc.setOnline(id, true, NEAR)).rejects.toMatchObject({ code: 'rider_not_active' });
-    await expect(svc.decideRider(id, staff, 'active', 'ok')).rejects.toMatchObject({ code: 'licence_not_accepted' });
+    await expect(svc.decideRider(id, staff, 'active', 'ok')).rejects.toMatchObject({ code: 'onboarding_incomplete' });
     await expect(svc.decideRider(id, id, 'active', 'self')).rejects.toMatchObject({ code: 'same_person' });
   });
 
@@ -111,11 +108,7 @@ describe('riders', () => {
     await expect(svc.applyAsRider(id, { kind: 'financed', financeReference: fa.reference })).rejects.toMatchObject({ code: 'finance_account_not_eligible' });
     await db.pool.query(`UPDATE finance_account SET status = 'active' WHERE id = $1`, [fa.id]);
     await svc.applyAsRider(id, { kind: 'financed', financeReference: fa.reference });
-    await db.pool.query(
-      `INSERT INTO customer_document (person_id, kind, content_type, size_bytes, sha256, storage_key, status, reviewed_by, reviewed_at)
-       VALUES ($1, 'drivers_licence', 'image/jpeg', 10, $2, $3, 'accepted', $4, now())`,
-      [id, randomBytes(32).toString('hex'), `kyc/${id}/f.jpg`, staff],
-    );
+    await seedOnboardedRiderForTests(db.pool, id, staff);
     await svc.decideRider(id, staff, 'active', 'ok');
     await svc.setOnline(id, true, NEAR);
     await db.pool.query(`UPDATE finance_account SET status = 'repossessed' WHERE id = $1`, [fa.id]);

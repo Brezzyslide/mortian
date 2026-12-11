@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryDocumentStore } from '@project/adapters';
 import { createTestDatabase, type TestDatabase } from '@project/db';
-import { CustomerDocumentService, MAX_PENDING_DOCUMENTS, sniffType } from './documents.js';
+import { CustomerDocumentService, MAX_CAPTURE_AGE_MS, MAX_PENDING_DOCUMENTS, sniffType } from './documents.js';
 
 let db: TestDatabase;
 let store: MemoryDocumentStore;
@@ -9,6 +9,9 @@ let docs: CustomerDocumentService;
 let customer: string;
 let staff: string;
 let n = 0;
+let now = new Date('2026-12-12T09:00:00Z');
+/** What a licence upload carries. */
+const LIC = { number: 'abc 1234 5678', expiresOn: '2030-01-31' };
 
 const jpeg = (tag = String(++n)) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`photo-${tag}`)]);
 const png = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(`png-${++n}`)]);
@@ -20,7 +23,7 @@ beforeAll(async () => {
   customer = p.rows[0].id;
   staff = (await db.pool.query(`INSERT INTO person (email) VALUES ('uw@x.com') RETURNING id`)).rows[0].id;
   store = new MemoryDocumentStore();
-  docs = new CustomerDocumentService(db.pool, store);
+  docs = new CustomerDocumentService(db.pool, store, () => now, 'a-test-field-key-of-good-length-0123');
 });
 afterAll(async () => db?.drop());
 
@@ -44,8 +47,8 @@ describe('customer documents', () => {
     await expect(docs.upload(customer, 'passport', Buffer.concat([pdf(), Buffer.alloc(8 * 1024 * 1024)]))).rejects.toMatchObject({ code: 'too_large' });
     await expect(docs.upload(customer, 'passport', Buffer.from('MZ executable'))).rejects.toMatchObject({ code: 'unsupported_type' });
     const same = jpeg('same');
-    await docs.upload(customer, 'drivers_licence', same);
-    await expect(docs.upload(customer, 'drivers_licence', same)).rejects.toMatchObject({ code: 'duplicate' });
+    await docs.upload(customer, 'drivers_licence', same, LIC);
+    await expect(docs.upload(customer, 'drivers_licence', same, LIC)).rejects.toMatchObject({ code: 'duplicate' });
   });
 
   it('a new upload of the same type replaces the pending one; customers stop seeing it, staff still can', async () => {
@@ -68,7 +71,7 @@ describe('customer documents', () => {
     const p = (await db.pool.query(`INSERT INTO person (phone) VALUES ('+2348060000012') RETURNING id`)).rows[0].id;
     const accepted = await docs.upload(p, 'national_id', jpeg('a1'));
     await docs.review(accepted.id, staff, 'accepted', null);
-    const licence = await docs.upload(p, 'drivers_licence', jpeg('l1'));
+    const licence = await docs.upload(p, 'drivers_licence', jpeg('l1'), LIC);
     const o1 = await docs.upload(p, 'other', jpeg('o1'));
     const o2 = await docs.upload(p, 'other', jpeg('o2'));
     await docs.upload(p, 'national_id', jpeg('a2'));
@@ -80,7 +83,7 @@ describe('customer documents', () => {
 
   it('two uploads of the same type at once leave exactly one pending', async () => {
     const p = (await db.pool.query(`INSERT INTO person (phone) VALUES ('+2348060000013') RETURNING id`)).rows[0].id;
-    await Promise.allSettled([docs.upload(p, 'passport', jpeg('x1')), docs.upload(p, 'passport', jpeg('x2'))]);
+    await Promise.allSettled([docs.upload(p, 'passport', jpeg('x1'), { expiresOn: '2030-01-01' }), docs.upload(p, 'passport', jpeg('x2'), { expiresOn: '2030-01-01' })]);
     const pending = (await docs.forPerson(p, { includeReplaced: true })).filter((d) => d.status === 'submitted');
     expect(pending).toHaveLength(1);
   });
@@ -128,5 +131,42 @@ describe('customer documents', () => {
     expect(mine.length).toBeGreaterThanOrEqual(3);
     expect(mine.find((d) => d.status === 'rejected')!.reviewNote).toMatch(/older than 3 months/);
     expect(mine.every((d) => !('storageKey' in d) && !('sha256' in d))).toBe(true);
+  });
+
+  it('licences carry their number, sealed, and an expiry date in the future', async () => {
+    const p = (await db.pool.query(`INSERT INTO person (phone) VALUES ('+2348060000021') RETURNING id`)).rows[0].id;
+    await expect(docs.upload(p, 'drivers_licence', jpeg())).rejects.toMatchObject({ code: 'invalid_details' });
+    await expect(docs.upload(p, 'drivers_licence', jpeg(), { expiresOn: '2030-01-01' })).rejects.toMatchObject({ code: 'invalid_details' });
+    await expect(docs.upload(p, 'drivers_licence', jpeg(), { ...LIC, expiresOn: '2026-12-11' })).rejects.toMatchObject({ code: 'invalid_details' });
+    await expect(docs.upload(p, 'drivers_licence', jpeg(), { ...LIC, number: '<script>' })).rejects.toMatchObject({ code: 'invalid_details' });
+    await expect(docs.upload(p, 'national_id', jpeg(), { expiresOn: '2030-01-01' })).rejects.toMatchObject({ code: 'invalid_details' });
+    const d = await docs.upload(p, 'drivers_licence', jpeg(), { ...LIC, expiresOn: '2026-12-12' }); // valid through today
+    expect(d).toMatchObject({ numberLast4: '5678', expiresOn: '2026-12-12' });
+    const row = (await db.pool.query('SELECT number_enc FROM customer_document WHERE id = $1', [d.id])).rows[0];
+    expect(row.number_enc).not.toContain('ABC12345678');
+    const audit = await db.pool.query(`SELECT details FROM audit_event WHERE action = 'document.uploaded' AND subject_id = $1`, [d.id]);
+    expect(JSON.stringify(audit.rows[0].details)).not.toContain('12345678');
+    // What was reviewed cannot be changed afterwards.
+    await expect(db.pool.query(`UPDATE customer_document SET expires_on = '2040-01-01' WHERE id = $1`, [d.id])).rejects.toThrow(/immutable/);
+  });
+
+  it('bike photos come from the camera step: taken just now, with a location, never a PDF', async () => {
+    const p = (await db.pool.query(`INSERT INTO person (phone) VALUES ('+2348060000022') RETURNING id`)).rows[0].id;
+    const here = { lat: 9.03, lng: 7.58 };
+    await expect(docs.upload(p, 'bike_front', jpeg())).rejects.toMatchObject({ code: 'camera_required' });
+    await expect(docs.upload(p, 'bike_front', jpeg(), { capture: { at: new Date(now.getTime() - MAX_CAPTURE_AGE_MS - 1000), ...here } })).rejects.toMatchObject({ code: 'camera_required' });
+    await expect(docs.upload(p, 'bike_front', jpeg(), { capture: { at: new Date(now.getTime() + 10 * 60_000), ...here } })).rejects.toMatchObject({ code: 'camera_required' });
+    await expect(docs.upload(p, 'bike_front', jpeg(), { capture: { at: now, lat: Number.NaN, lng: 7.58 } })).rejects.toMatchObject({ code: 'camera_required' });
+    await expect(docs.upload(p, 'bike_front', pdf(), { capture: { at: now, ...here } })).rejects.toMatchObject({ code: 'unsupported_type' });
+    await expect(docs.upload(p, 'national_id', jpeg(), { capture: { at: now, ...here } })).rejects.toMatchObject({ code: 'invalid_details' });
+    const d = await docs.upload(p, 'bike_front', jpeg(), { capture: { at: new Date(now.getTime() - 60_000), ...here } });
+    expect(d).toMatchObject({ kind: 'bike_front', captureLat: 9.03, captureLng: 7.58 });
+    // The database refuses a bike photo without a capture, whatever the code does.
+    await expect(
+      db.pool.query(
+        `INSERT INTO customer_document (person_id, kind, content_type, size_bytes, sha256, storage_key) VALUES ($1, 'bike_left', 'image/jpeg', 1, $2, 'kyc/x/y.jpg')`,
+        [p, 'f'.repeat(64)],
+      ),
+    ).rejects.toThrow(/customer_document_photo_check/);
   });
 });

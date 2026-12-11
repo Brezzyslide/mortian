@@ -6,6 +6,7 @@ import {
   ExceptionFilter,
   ForbiddenException,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Inject,
@@ -34,6 +35,8 @@ const STATUS: Record<DocumentError['code'], number> = {
   too_many_pending: HttpStatus.TOO_MANY_REQUESTS,
   already_reviewed: HttpStatus.CONFLICT,
   own_document: HttpStatus.FORBIDDEN,
+  invalid_details: HttpStatus.UNPROCESSABLE_ENTITY,
+  camera_required: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 @Catch(DocumentError)
@@ -44,6 +47,17 @@ export class DocumentErrorFilter implements ExceptionFilter {
 }
 
 const Kind = z.object({ kind: z.enum(DOCUMENT_KINDS) });
+/**
+ * Details travel in headers, not the query string: query strings end up in access logs, and a
+ * licence number must not. Header values are plain ASCII.
+ */
+const Meta = z.object({
+  'x-document-number': z.string().max(40).optional(),
+  'x-document-expires': z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  'x-capture-at': z.iso.datetime({ offset: true }).optional(),
+  'x-capture-lat': z.coerce.number().min(-90).max(90).optional(),
+  'x-capture-lng': z.coerce.number().min(-180).max(180).optional(),
+});
 const Review = z.object({ decision: z.enum(['accepted', 'rejected']), note: z.string().trim().max(500).nullable().optional() });
 
 @Controller()
@@ -56,11 +70,16 @@ export class DocumentsController {
   /** The raw file is the body (image/jpeg, image/png or application/pdf, up to 8 MB). */
   @Post('me/documents')
   @HttpCode(201)
-  async upload(@Query() query: unknown, @Body() body: unknown, @Auth() auth: AccessClaims) {
+  async upload(@Query() query: unknown, @Headers() headers: unknown, @Body() body: unknown, @Auth() auth: AccessClaims) {
     if (auth.kind !== 'customer') throw new ForbiddenException();
     const { kind } = parseBody(Kind, query);
+    const m = parseBody(Meta, headers);
     if (!Buffer.isBuffer(body)) throw new UnsupportedMediaTypeException({ error: 'unsupported_type', message: 'Send the file as image/jpeg, image/png or application/pdf' });
-    return this.docs.upload(auth.sub, kind, body);
+    const capture =
+      m['x-capture-at'] !== undefined || m['x-capture-lat'] !== undefined || m['x-capture-lng'] !== undefined
+        ? { at: new Date(m['x-capture-at'] ?? NaN), lat: m['x-capture-lat'] ?? NaN, lng: m['x-capture-lng'] ?? NaN }
+        : null;
+    return this.docs.upload(auth.sub, kind, body, { number: m['x-document-number'] ?? null, expiresOn: m['x-document-expires'] ?? null, capture });
   }
 
   @Get('me/documents')

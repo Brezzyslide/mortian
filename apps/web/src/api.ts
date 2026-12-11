@@ -87,14 +87,15 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 }
 
 /** Sends a file as the raw request body (the API reads the type from the bytes). */
-export async function uploadFile<T>(path: string, file: Blob, retried = false): Promise<T> {
+export async function uploadFile<T>(path: string, file: Blob, headers: Record<string, string> = {}, retried = false): Promise<T> {
   if (!accessToken && !retried && hasStoredSession()) await refresh();
   const r = await fetch(`${API_ORIGIN}/v1${path}`, {
     method: 'POST',
-    headers: { 'content-type': file.type || 'application/octet-stream', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
+    // Document details (number, expiry, where a photo was taken) go in headers, never the URL.
+    headers: { ...headers, 'content-type': file.type || 'application/octet-stream', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
     body: file,
   });
-  if (r.status === 401 && !retried && (await refresh())) return uploadFile<T>(path, file, true);
+  if (r.status === 401 && !retried && (await refresh())) return uploadFile<T>(path, file, headers, true);
   const json = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(r.status, json);
   return json as T;
