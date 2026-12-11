@@ -10,6 +10,7 @@ import { HealthController } from './health/health.controller.js';
 import { AuthErrorFilter } from './http.js';
 import { AssetErrorFilter, AssetsController, LendingErrorFilter } from './assets/assets.controller.js';
 import { DispatchController, DispatchErrorFilter } from './dispatch/dispatch.controller.js';
+import { ZoneErrorFilter, ZonesController } from './dispatch/zones.controller.js';
 import { PayoutErrorFilter, PayoutsController } from './dispatch/payouts.controller.js';
 import { CustomersController } from './customers/customers.controller.js';
 import { TestClockController } from './dev/test-clock.controller.js';
@@ -43,6 +44,7 @@ export class AppModule {
         KycController,
         TestClockController,
         DispatchController,
+        ZonesController,
         PayoutsController,
         HealthController,
         AuthController,
@@ -70,6 +72,7 @@ export class AppModule {
         { provide: APP_FILTER, useClass: SchoolFeeErrorFilter },
         { provide: APP_FILTER, useClass: OfficeCashErrorFilter },
         { provide: APP_FILTER, useClass: DocumentErrorFilter },
+        { provide: APP_FILTER, useClass: ZoneErrorFilter },
         { provide: APP_FILTER, useClass: BvnErrorFilter },
         { provide: APP_FILTER, useClass: DispatchErrorFilter },
         { provide: APP_FILTER, useClass: PayoutErrorFilter },

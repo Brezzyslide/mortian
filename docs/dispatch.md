@@ -11,6 +11,16 @@ Customers book deliveries; riders take them; the fare is settled in the **dispat
 
 Assumptions taken (not confirmed): both financed and own-bike riders can ride, with no priority between them.
 
+## Restricted delivery zones
+
+Commercial motorcycles (okada) are banned in parts of the FCT, and bikes caught there are impounded and crushed. Deliveries are refused when the pickup or drop-off is inside a restricted zone:
+
+- **At quote time**, with the zone named to the customer (`restricted_zone`, 422), and **again at booking**, so a zone added after a quote still applies. Nothing has been paid by then. Company (buy-and-deliver) deliveries are quoted the same way.
+- **Staff keep the list** in **Console → Delivery zones** (`dispatch_ops`, manager; finance can read). Each zone has a name customers see, a boundary as latitude/longitude points, and a note of where the boundary comes from. Editing makes a new version; the old one is kept. A stale edit (someone changed it meanwhile) is refused. Removing needs a reason. All audited.
+- **The route between** pickup and drop-off is not checked: riders choose their own roads. Revisit once a real routing adapter is in.
+- **No zones are shipped.** The list must be drawn from the FCT Administration's current restricted areas, which change; boundaries were not invented here. Until zones are added, deliveries are allowed everywhere.
+- Boundaries are typed or pasted as points (Google Maps shows a spot's coordinates on right-click); a map-drawing tool can replace this once the console has a maps key.
+
 ## Pricing
 
 Versioned. Fare = base + per-km × route distance, at least the minimum, rounded **up** to the whole naira. Commission is a share of the fare. A quote records the pricing version and the distance source, lasts 10 minutes, belongs to one customer and books once; later price changes never change it. Placeholder prices (₦500 + ₦150/km, minimum ₦1,000, 20% commission, ₦5,000 cash debt limit, 5 km radius) are marked as such.
