@@ -20,7 +20,7 @@ const WEEKLY_TIERS = Object.fromEntries(
 let db: TestDatabase;
 let collections: CollectionsService;
 let now = new Date('2026-12-01T09:00:00Z');
-const lending = () => new LendingService(db.pool, () => now, { requireSignedContract: false, requireAsset: false });
+const lending = () => new LendingService(db.pool, () => now, { requireSignedContract: false, requireAsset: false, requireIdentityCheck: false });
 const provider = new SandboxCollections('lending-test-secret-1');
 let underwriter: string;
 let manager: string;
@@ -373,7 +373,7 @@ describe('deposit status', () => {
     expect(await status(fa.id)).toBe('contracted'); // nothing synced yet: the API hook did not run
     expect(await lending().syncAllDepositStatuses()).toBeGreaterThanOrEqual(1);
     expect(await status(fa.id)).toBe('deposit_paid');
-    const signed = new LendingService(db.pool, () => now, { requireSignedContract: true, requireAsset: false });
+    const signed = new LendingService(db.pool, () => now, { requireSignedContract: true, requireAsset: false, requireIdentityCheck: false });
     await signed.activate(fa.id, manager, '2026-12-01');
     expect(await status(fa.id)).toBe('active');
   });

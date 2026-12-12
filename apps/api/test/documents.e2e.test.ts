@@ -17,6 +17,7 @@ const tokens: Record<string, string> = {};
 
 const config = loadConfig({
   APP_ENV: 'test',
+  REQUIRE_ID_CHECK: 'false', // ID check covered in customer-id.e2e
   DATABASE_URL: process.env.DATABASE_URL,
   AUTH_JWT_SECRET: randomBytes(32).toString('base64'),
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
@@ -71,7 +72,7 @@ describe('customer documents over HTTP', () => {
   let docId: string;
 
   it('a customer uploads a photo of their ID as the raw request body', async () => {
-    const r = await http.post('/v1/me/documents?kind=national_id').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg('nin')).expect(201);
+    const r = await http.post('/v1/me/documents?kind=national_id').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-number', '12345678901').set('x-document-name', 'Bola%20Rider').send(jpeg('nin')).expect(201);
     docId = r.body.id;
     expect(r.body).toMatchObject({ kind: 'national_id', contentType: 'image/jpeg', status: 'submitted' });
     expect(r.body).not.toHaveProperty('storageKey');
@@ -88,7 +89,7 @@ describe('customer documents over HTTP', () => {
     expect(fake.body.error).toBe('unsupported_type');
     await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'application/pdf').send(Buffer.alloc(9 * 1024 * 1024, 0x25)).expect(413);
     await http.post('/v1/me/documents?kind=passport').set(bearer('uw')).set('content-type', 'image/jpeg').send(jpeg('staff')).expect(403);
-    const dup = await http.post('/v1/me/documents?kind=national_id').set(bearer('rider')).set('content-type', 'image/jpeg').send(jpeg('nin')).expect(409);
+    const dup = await http.post('/v1/me/documents?kind=national_id').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-number', '12345678901').set('x-document-name', 'Bola%20Rider').send(jpeg('nin')).expect(409);
     expect(dup.body.error).toBe('duplicate');
   });
 
@@ -156,8 +157,8 @@ describe('customer look-up', () => {
   });
 
   it('shows ID documents (including replaced uploads) only to roles that review them', async () => {
-    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').send(jpeg('pp1')).expect(201);
-    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').send(jpeg('pp2')).expect(201);
+    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').set('x-document-number', 'A12345678').set('x-document-name', 'Bola%20Rider').send(jpeg('pp1')).expect(201);
+    await http.post('/v1/me/documents?kind=passport').set(bearer('rider')).set('content-type', 'image/jpeg').set('x-document-expires', '2031-05-01').set('x-document-number', 'A12345678').set('x-document-name', 'Bola%20Rider').send(jpeg('pp2')).expect(201);
     const uw = await http.get(`/v1/admin/customers/${riderId}`).set(bearer('uw')).expect(200);
     const passports = uw.body.documents.filter((d: { kind: string }) => d.kind === 'passport');
     expect(passports.map((d: { status: string }) => d.status).sort()).toEqual(['replaced', 'submitted']);

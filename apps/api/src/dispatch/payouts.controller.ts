@@ -13,6 +13,7 @@ const STATUS: Partial<Record<PayoutError['code'], number>> = {
   not_found: HttpStatus.NOT_FOUND,
   not_configured: HttpStatus.SERVICE_UNAVAILABLE,
   account_not_found: HttpStatus.UNPROCESSABLE_ENTITY,
+  id_expired: HttpStatus.CONFLICT,
   same_person: HttpStatus.FORBIDDEN,
 };
 

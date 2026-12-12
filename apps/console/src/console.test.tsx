@@ -400,6 +400,58 @@ describe('document review', () => {
   });
 });
 
+describe('ID in a different name', () => {
+  it('shows the names side by side; an underwriter cannot accept, a manager accepts with a reason', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:doc', revokeObjectURL: () => undefined }));
+    sessionStorage.setItem('console.refresh', 'r');
+    const item = (state: string) => ({ state });
+    handler = (url, init) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'm', kind: 'staff', mfa: true, roles: ['manager'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/lending/accounts/FA-000002')
+        return { status: 200, body: { reference: 'FA-000002', status: 'approved', productCode: 'motorcycle_ride_to_own', credit: '0', customer: { fullName: 'Adaeze Okafor', phone: '+234 806 *** 0002' }, outstanding: { total: '0', principal: '0', interest: '0', penalty: '0', fees: '0' }, next: null, missed: { instalments: 0, amount: '0', daysOverdue: 0 }, arrears: null, schedule: [] } };
+      if (url === '/v1/admin/lending/accounts/FA-000002/identity')
+        return {
+          status: 200,
+          body: {
+            items: { id: item('submitted'), id_back: item('accepted'), id_selfie: item('accepted'), proof_of_address: item('accepted') },
+            missing: ['id'], complete: false, expired: false, idKind: 'national_id', idExpiresOn: null,
+            names: { profile: 'Adaeze Okafor', onId: 'Ngozi Eze', bank: 'OKAFOR ADAEZE', idMatch: 'mismatch', bankMatch: 'match', overrideReason: null },
+            bvnCheck: 'passed',
+          },
+        };
+      if (url === '/v1/admin/lending/accounts/FA-000002/documents')
+        return { status: 200, body: { documents: [{ id: 'd9', kind: 'national_id', contentType: 'image/jpeg', sizeBytes: 300000, status: 'submitted', uploadedAt: '2026-12-12T09:00:00Z', reviewedAt: null, reviewNote: null, numberLast4: '6789', nameOnDocument: 'Ngozi Eze' }] } };
+      if (url === '/v1/admin/documents/d9/file') return { status: 200, body: 'jpeg-bytes' };
+      if (url.endsWith('/guarantors')) return { status: 200, body: { guarantors: [] } };
+      if (url === '/v1/admin/contracts/accounts/FA-000002') return { status: 200, body: { contracts: [] } };
+      if (url.endsWith('/asset')) return { status: 200, body: { asset: null } };
+      if (url.endsWith('/fees')) return { status: 200, body: { fees: [] } };
+      if (url === '/v1/admin/documents/d9/review') {
+        const b = JSON.parse(String(init?.body));
+        return b.nameOverrideReason ? { status: 200, body: { id: 'd9', status: 'accepted' } } : { status: 403, body: { error: 'name_mismatch', message: 'The name on this ID does not match. Only a manager can accept it, with a reason.' } };
+      }
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/accounts/FA-000002');
+    render(<App />);
+    expect(await screen.findByText('Ngozi Eze')).toBeInTheDocument();
+    expect(screen.getByText('different name')).toBeInTheDocument();
+    expect(screen.getByText('same name')).toBeInTheDocument();
+    expect(screen.getByText('BVN check passed')).toBeInTheDocument();
+    expect(screen.getByText('Number ending 6789')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'View' }));
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(await screen.findByText(/Only a manager can accept it, with a reason/, { selector: '.error, [role=alert], div' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+    await user.type(screen.getByLabelText(/Why accept an ID in a different name/), 'Married name; certificate seen in person');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    await waitFor(() =>
+      expect(bodies['POST /v1/admin/documents/d9/review']).toEqual({ decision: 'accepted', note: null, nameOverrideReason: 'Married name; certificate seen in person' }),
+    );
+  });
+});
+
 describe('approve on a tier', () => {
   function setup() {
     sessionStorage.setItem('console.refresh', 'r');

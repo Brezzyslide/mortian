@@ -20,7 +20,7 @@ export async function createApp(config = loadConfig(), overrides: Parameters<typ
     credentials: false,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     // Document details (number, expiry, camera capture) travel in headers so they stay out of access logs.
-    allowedHeaders: ['authorization', 'content-type', 'x-document-number', 'x-document-expires', 'x-capture-at', 'x-capture-lat', 'x-capture-lng'],
+    allowedHeaders: ['authorization', 'content-type', 'x-document-number', 'x-document-expires', 'x-capture-at', 'x-capture-lat', 'x-capture-lng', 'x-document-name'],
     maxAge: 600,
   });
   app.useBodyParser('json', { limit: '100kb' });

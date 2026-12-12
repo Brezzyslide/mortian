@@ -6,6 +6,7 @@ import { reactivationAmountOf, reactivationSteps, type ArrearsStep } from './arr
 import { accountAssetTx, moveAccountAssetTx, productNeedsAsset } from './assets.js';
 import { suspenseAccount, type FinanceProductCode } from './collections.js';
 import { payeeOf, schoolPayable } from './school-fees.js';
+import { IdentityCheckService } from './identity-check.js';
 import { addPeriods, daysBetween, depositOf, financedPrincipalOf, generateSchedule, lagosDate } from './schedule.js';
 import { resolveTerms, validateTierConfig, type NumericTerm, type TermSet, type TierConfig } from './terms.js';
 
@@ -53,6 +54,7 @@ export class LendingError extends Error {
 interface AccountRow {
   id: string;
   reference: string;
+  person_id: string;
   status: string;
   product_code: FinanceProductCode;
   current_snapshot_id: string | null;
@@ -134,12 +136,19 @@ export interface LendingOptions {
    * assigned asset. False exists only for tests that exercise lending without the register.
    */
   readonly requireAsset?: boolean;
+  /**
+   * When true (the default) approval needs the customer's ID check complete: a current ID, its
+   * back where it has one, a photo holding it and proof of address, all accepted. False exists
+   * only for tests that exercise lending without documents; the API refuses it in production.
+   */
+  readonly requireIdentityCheck?: boolean;
 }
 
 export class LendingService {
   /** Handover needs a fully signed contract (true outside tests that cover lending alone). */
   readonly requireSignedContract: boolean;
   private readonly requireAsset: boolean;
+  private readonly identity: IdentityCheckService | null;
 
   constructor(
     private readonly pool: PoolLike,
@@ -148,6 +157,7 @@ export class LendingService {
   ) {
     this.requireSignedContract = options.requireSignedContract ?? true;
     this.requireAsset = options.requireAsset ?? true;
+    this.identity = (options.requireIdentityCheck ?? true) ? new IdentityCheckService(pool, clock) : null;
   }
 
   today(): string {
@@ -227,6 +237,7 @@ export class LendingService {
     {
       const fa = await lockAccount(tx, input.financeAccountId);
       if (fa.status !== 'applied') throw new LendingError('invalid_status', `Account is ${fa.status}, not applied`);
+      if (this.identity) await this.identity.assertReadyForApproval(fa.person_id, tx);
 
       const t = await tx.query<{ id: string; config: TierConfig; is_placeholder: boolean }>(
         'SELECT id, config, is_placeholder FROM product_tier_current WHERE product_code = $1 AND tier = $2',
@@ -1116,7 +1127,7 @@ async function inTx<T>(pool: PoolLike, fn: (tx: Queryable) => Promise<T>): Promi
 /** Row lock on the account: every money-moving operation on one account runs one at a time. */
 async function lockAccount(tx: Queryable, id: string): Promise<AccountRow> {
   const { rows } = await tx.query<AccountRow>(
-    'SELECT id, reference, status, product_code, current_snapshot_id FROM finance_account WHERE id = $1 FOR UPDATE',
+    'SELECT id, reference, person_id, status, product_code, current_snapshot_id FROM finance_account WHERE id = $1 FOR UPDATE',
     [id],
   );
   if (!rows[0]) throw new LendingError('not_found');
