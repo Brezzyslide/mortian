@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import type { DocumentStore } from '@project/adapters';
-import { encrypt, inTransaction, recordAudit, type PoolLike } from '@project/identity';
+import { compareNames, encrypt, inTransaction, recordAudit, type PoolLike } from '@project/identity';
 
 export const DOCUMENT_KINDS = [
   'national_id',
@@ -9,6 +9,8 @@ export const DOCUMENT_KINDS = [
   'passport',
   'proof_of_address',
   'other',
+  'id_back',
+  'id_selfie',
   'motorcycle_insurance',
   'vehicle_licence',
   'roadworthiness',
@@ -20,12 +22,20 @@ export const DOCUMENT_KINDS = [
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
+/** Proof of identity. Carries the name as printed, compared with the customer's other names. */
+export const ID_KINDS: readonly DocumentKind[] = ['national_id', 'drivers_licence', 'voters_card', 'passport'];
 /** Photos taken in the app's guided camera step, never chosen from the gallery. */
-export const CAMERA_KINDS: readonly DocumentKind[] = ['bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider'];
+export const CAMERA_KINDS: readonly DocumentKind[] = ['bike_front', 'bike_left', 'bike_right', 'bike_tyres', 'bike_with_rider', 'id_selfie'];
 /** Documents that carry an expiry date; it is required at upload. */
 export const EXPIRING_KINDS: readonly DocumentKind[] = ['drivers_licence', 'motorcycle_insurance', 'vehicle_licence', 'roadworthiness', 'passport'];
 /** Documents whose own number is recorded (sealed; staff see the last 4). */
-export const NUMBERED_KINDS: readonly DocumentKind[] = ['drivers_licence', 'motorcycle_insurance', 'vehicle_licence'];
+export const NUMBERED_KINDS: readonly DocumentKind[] = ['national_id', 'drivers_licence', 'voters_card', 'passport', 'motorcycle_insurance', 'vehicle_licence'];
+/** Number formats where the document has a fixed one: NIN 11 digits, passport a letter and 8 digits, voter's card VIN 19 characters. */
+const NUMBER_FORMAT: Partial<Record<DocumentKind, { re: RegExp; hint: string }>> = {
+  national_id: { re: /^\d{11}$/, hint: 'Your NIN has 11 digits' },
+  passport: { re: /^[A-Z]\d{8}$/, hint: 'A passport number is a letter and 8 digits, e.g. A12345678' },
+  voters_card: { re: /^[A-Z0-9]{19}$/, hint: "The VIN on a voter's card has 19 letters and numbers" },
+};
 /** A camera photo must reach us within this long of being taken, so an old photo cannot be passed off as new. */
 export const MAX_CAPTURE_AGE_MS = 15 * 60_000;
 
@@ -36,6 +46,8 @@ export interface UploadMeta {
   expiresOn?: string | null;
   /** Camera photos: when and where the phone took it. */
   capture?: { at: Date; lat: number; lng: number } | null;
+  /** IDs: the name exactly as printed. */
+  nameOnDocument?: string | null;
 }
 export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 /** Uploads a customer can have waiting for review at once; stops one account filling the bucket. */
@@ -53,7 +65,8 @@ export class DocumentError extends Error {
       | 'already_reviewed'
       | 'own_document'
       | 'invalid_details'
-      | 'camera_required',
+      | 'camera_required'
+      | 'name_mismatch',
     message?: string,
   ) {
     super(message ?? code);
@@ -86,12 +99,15 @@ export interface CustomerDocument {
   capturedAt: Date | null;
   captureLat: number | null;
   captureLng: number | null;
+  nameOnDocument: string | null;
+  nameOverrideReason: string | null;
 }
 
 const COLUMNS = `id, kind, content_type AS "contentType", size_bytes AS "sizeBytes", status, uploaded_at AS "uploadedAt",
                  reviewed_at AS "reviewedAt", review_note AS "reviewNote", replaced_at AS "replacedAt",
                  number_last4 AS "numberLast4", to_char(expires_on, 'YYYY-MM-DD') AS "expiresOn",
-                 captured_at AS "capturedAt", capture_lat AS "captureLat", capture_lng AS "captureLng"`;
+                 captured_at AS "capturedAt", capture_lat AS "captureLat", capture_lng AS "captureLng",
+                 name_on_document AS "nameOnDocument", name_override_reason AS "nameOverrideReason"`;
 
 const lagosDay = (d: Date) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
 
@@ -116,9 +132,16 @@ export class CustomerDocumentService {
   /** Checks what came with the file, before anything is stored. */
   private checkMeta(kind: DocumentKind, meta: UploadMeta, contentType: string) {
     const now = this.clock();
+    if (kind === 'other') throw new DocumentError('invalid_details', 'Choose which document this is');
     const number = meta.number?.replace(/\s+/g, '').toUpperCase() || null;
     if (NUMBERED_KINDS.includes(kind) && !number) throw new DocumentError('invalid_details', 'Enter the number printed on the document');
     if (number && !/^[A-Z0-9/-]{4,30}$/.test(number)) throw new DocumentError('invalid_details', 'Enter the number exactly as printed (letters, numbers, - and /)');
+    const format = NUMBER_FORMAT[kind];
+    if (number && format && !format.re.test(number)) throw new DocumentError('invalid_details', format.hint);
+    const nameOnDocument = meta.nameOnDocument?.replace(/\s+/g, ' ').trim() || null;
+    if (ID_KINDS.includes(kind) && (!nameOnDocument || nameOnDocument.length < 3)) throw new DocumentError('invalid_details', 'Enter your name exactly as it is printed on the document');
+    if (nameOnDocument && !ID_KINDS.includes(kind)) throw new DocumentError('invalid_details', 'Only an ID carries a name');
+    if (nameOnDocument && nameOnDocument.length > 120) throw new DocumentError('invalid_details', 'That name is too long');
     if (number && !this.numberKey) throw new Error('Document numbers need the field key configured');
 
     let expiresOn: string | null = null;
@@ -145,9 +168,9 @@ export class CustomerDocumentService {
       if (Math.abs(c.lat) > 90 || Math.abs(c.lng) > 180) throw new DocumentError('camera_required', 'Turn location on and take the photo again');
       capture = c;
     } else if (meta.capture) {
-      throw new DocumentError('invalid_details', 'Only bike photos carry a location');
+      throw new DocumentError('invalid_details', 'Only camera photos carry a location');
     }
-    return { number, expiresOn, capture };
+    return { number, expiresOn, capture, nameOnDocument };
   }
 
   async upload(personId: string, kind: DocumentKind, body: Buffer, meta: UploadMeta = {}): Promise<CustomerDocument> {
@@ -155,7 +178,7 @@ export class CustomerDocumentService {
     if (body.length > MAX_DOCUMENT_BYTES) throw new DocumentError('too_large', 'Files can be at most 8 MB');
     const contentType = sniffType(body);
     if (!contentType) throw new DocumentError('unsupported_type', 'Upload a photo (JPEG or PNG) or a PDF');
-    const { number, expiresOn, capture } = this.checkMeta(kind, meta, contentType);
+    const { number, expiresOn, capture, nameOnDocument } = this.checkMeta(kind, meta, contentType);
     const sha256 = createHash('sha256').update(body).digest('hex');
 
     const pending = await this.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM customer_document WHERE person_id = $1 AND status = 'submitted'`, [personId]);
@@ -187,8 +210,8 @@ export class CustomerDocumentService {
         // row is checked at commit.
         const { rows } = await tx.query<CustomerDocument>(
           `INSERT INTO customer_document (id, person_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_at,
-                                          number_enc, number_last4, expires_on, captured_at, capture_lat, capture_lng)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${COLUMNS}`,
+                                          number_enc, number_last4, expires_on, captured_at, capture_lat, capture_lng, name_on_document)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING ${COLUMNS}`,
           [
             id,
             personId,
@@ -204,6 +227,7 @@ export class CustomerDocumentService {
             capture?.at ?? null,
             capture?.lat ?? null,
             capture?.lng ?? null,
+            nameOnDocument,
           ],
         );
         await recordAudit(tx, {
@@ -248,19 +272,50 @@ export class CustomerDocumentService {
     return { body, contentType: d.content_type, kind: d.kind };
   }
 
-  async review(documentId: string, staffId: string, decision: 'accepted' | 'rejected', note: string | null): Promise<CustomerDocument> {
-    const d = (await this.pool.query<{ person_id: string; status: string }>('SELECT person_id, status FROM customer_document WHERE id = $1', [documentId])).rows[0];
+  /**
+   * Accept or reject a document. Accepting an ID whose printed name does not match the customer's
+   * name needs a manager and a reason of at least 10 characters: otherwise it may be someone else's.
+   */
+  async review(
+    documentId: string,
+    staffId: string,
+    decision: 'accepted' | 'rejected',
+    note: string | null,
+    opts: { reviewerRoles?: readonly string[]; overrideReason?: string | null } = {},
+  ): Promise<CustomerDocument> {
+    const d = (
+      await this.pool.query<{ person_id: string; status: string; kind: DocumentKind; name_on_document: string | null; full_name: string | null }>(
+        'SELECT d.person_id, d.status, d.kind, d.name_on_document, p.full_name FROM customer_document d JOIN person p ON p.id = d.person_id WHERE d.id = $1',
+        [documentId],
+      )
+    ).rows[0];
     if (!d) throw new DocumentError('not_found');
     if (d.person_id === staffId) throw new DocumentError('own_document', 'Staff cannot review their own documents');
     if (d.status !== 'submitted') throw new DocumentError('already_reviewed');
     if (decision === 'rejected' && (!note || note.trim().length < 5)) throw new DocumentError('empty', 'Say why it was rejected, so the customer can fix it');
+    let override: string | null = null;
+    // With no profile name yet there is nothing to compare; loan approval checks again once there is.
+    if (decision === 'accepted' && ID_KINDS.includes(d.kind) && d.name_on_document && d.full_name && compareNames(d.full_name, d.name_on_document) === 'mismatch') {
+      const reason = opts.overrideReason?.trim() ?? '';
+      if (!opts.reviewerRoles?.includes('manager') || reason.length < 10) {
+        throw new DocumentError('name_mismatch', `The name on this ID (${d.name_on_document}) does not match ${d.full_name}. Only a manager can accept it, with a reason.`);
+      }
+      override = reason;
+    }
     const { rows } = await this.pool.query<CustomerDocument>(
-      `UPDATE customer_document SET status = $2, reviewed_by = $3, reviewed_at = $4, review_note = $5
+      `UPDATE customer_document SET status = $2, reviewed_by = $3, reviewed_at = $4, review_note = $5, name_override_reason = $6
         WHERE id = $1 AND status = 'submitted' RETURNING ${COLUMNS}`,
-      [documentId, decision, staffId, this.clock(), note],
+      [documentId, decision, staffId, this.clock(), note, override],
     );
     if (!rows[0]) throw new DocumentError('already_reviewed');
-    await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: `document.${decision}`, subjectType: 'customer_document', subjectId: documentId, details: { note } });
+    await recordAudit(this.pool, {
+      actorId: staffId,
+      actorKind: 'person',
+      action: `document.${decision}`,
+      subjectType: 'customer_document',
+      subjectId: documentId,
+      details: { note, ...(override ? { nameOverride: override } : {}) },
+    });
     return rows[0];
   }
 }

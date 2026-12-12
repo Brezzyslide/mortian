@@ -17,6 +17,7 @@ const tokens: Record<string, string> = {};
 
 const config = loadConfig({
   APP_ENV: 'test',
+  REQUIRE_ID_CHECK: 'false', // ID check covered in customer-id.e2e
   DATABASE_URL: process.env.DATABASE_URL,
   AUTH_JWT_SECRET: randomBytes(32).toString('base64'),
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
@@ -167,7 +168,7 @@ describe('dispatch over HTTP', () => {
     expect((await up('bike_front', {}, 'f0').expect(422)).body.error).toBe('camera_required');
     const ids: string[] = [];
     const papers = { 'x-document-expires': '2030-06-30' };
-    ids.push((await up('drivers_licence', { ...papers, 'x-document-number': 'ABJ12345678' }, 'l1').expect(201)).body.id);
+    ids.push((await up('drivers_licence', { ...papers, 'x-document-number': 'ABJ12345678', 'x-document-name': encodeURIComponent('Ìbùkún Adé') }, 'l1').expect(201)).body.id);
     ids.push((await up('motorcycle_insurance', { ...papers, 'x-document-number': 'POL-998877' }, 'i1').expect(201)).body.id);
     ids.push((await up('vehicle_licence', { ...papers, 'x-document-number': 'VL-445566' }, 'v1').expect(201)).body.id);
     const cam = { 'x-capture-at': new Date().toISOString(), 'x-capture-lat': '9.0333', 'x-capture-lng': '7.5833' };

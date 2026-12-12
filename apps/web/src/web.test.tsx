@@ -281,36 +281,53 @@ describe('before handover', () => {
     expect(screen.getByText(/Plate KUJ123AB/)).toBeInTheDocument();
   });
 
-  it('uploads an ID photo as the raw file and shows why an earlier one was not accepted', async () => {
+  it('the ID check: sends an ID with its number and printed name in headers, and shows why an earlier one was not accepted', async () => {
     const user = userEvent.setup();
     setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
     uploads.length = 0;
-    let docs = [{ id: 'd1', kind: 'national_id', status: 'rejected', uploadedAt: '2026-11-24T09:00:00Z', reviewNote: 'Photo is blurred' }];
+    const item = (state: string, note: string | null = null) => ({ state, documentId: null, note });
+    let identity = {
+      items: { id: item('rejected', 'Photo is blurred'), id_back: item('missing'), id_selfie: item('missing'), proof_of_address: item('accepted') },
+      complete: false,
+      expired: false,
+      idKind: 'national_id',
+      idExpiresOn: null,
+    };
     handler = (path, init) => {
       if (path === '/me') return { status: 200, body: ME };
       if (path === '/me/accounts') return { status: 200, body: { accounts: [] } };
-      if (path === '/me/documents') return { status: 200, body: { documents: docs } };
+      if (path === '/me/documents') return { status: 200, body: { documents: [] } };
+      if (path === '/me/identity') return { status: 200, body: identity };
       if (path === '/me/documents?kind=drivers_licence' && init.method === 'POST') {
-        docs = [{ id: 'd2', kind: 'drivers_licence', status: 'submitted', uploadedAt: '2026-11-24T10:00:00Z', reviewNote: null }, ...docs] as typeof docs;
-        return { status: 201, body: docs[0] };
+        identity = { ...identity, idKind: 'drivers_licence', items: { ...identity.items, id: item('submitted') } };
+        return { status: 201, body: { id: 'd2', kind: 'drivers_licence', status: 'submitted' } };
       }
       return undefined;
     };
     window.history.pushState({}, '', '/app/profile');
     render(<App />);
-    expect(await screen.findByText(/Photo is blurred. Please upload a new one./)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Document'), 'drivers_licence');
-    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'licence.jpg', { type: 'image/jpeg' });
-    await user.upload(screen.getByLabelText('Photo or PDF'), photo);
-    // A licence needs its number and expiry date; they travel in headers, not the URL.
+    expect(await screen.findByText(/Photo is blurred. Please send a new one./)).toBeInTheDocument();
+    // A NIN slip has no back, so that item is not asked for.
+    expect(screen.queryByText('Back of your ID')).toBeNull();
+    await user.click(screen.getAllByRole('button', { name: 'Send again' })[0]!);
+    await user.selectOptions(screen.getByLabelText('Type of ID'), 'drivers_licence');
     await user.type(screen.getByLabelText('Licence number'), 'abc12345678');
+    await user.type(screen.getByLabelText('Your name exactly as printed on it'), 'Ìbùkún Adé');
     fireEvent.change(screen.getByLabelText('Expiry date'), { target: { value: '2030-06-30' } });
-    await user.click(screen.getByRole('button', { name: 'Upload' }));
-    expect(await screen.findByText('Uploaded. We will check it.')).toBeInTheDocument();
-    expect(uploads).toEqual([
-      { path: '/me/documents?kind=drivers_licence', type: 'image/jpeg', size: 7, headers: { 'x-document-expires': '2030-06-30', 'x-document-number': 'ABC12345678' } },
-    ]);
+    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'licence.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText('Photo of the front'), photo);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Being checked')).toBeInTheDocument();
+    expect(uploads).toEqual([
+      {
+        path: '/me/documents?kind=drivers_licence',
+        type: 'image/jpeg',
+        size: 7,
+        headers: { 'x-document-number': 'ABC12345678', 'x-document-name': encodeURIComponent('Ìbùkún Adé'), 'x-document-expires': '2030-06-30' },
+      },
+    ]);
+    // A licence has a back: now asked for.
+    expect(screen.getByText('Back of your ID')).toBeInTheDocument();
   });
 });
 
@@ -532,7 +549,7 @@ describe('tabs and the rider app', () => {
     render(<App />);
     await screen.findByText('Hello, Bola');
     expect(screen.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByText('Your documents')).toBeNull();
+    expect(screen.queryByText('Your ID check')).toBeNull();
 
     // not a rider: the tab is about the parcels they send
     await user.click(await screen.findByRole('button', { name: 'Parcels' }));
@@ -544,7 +561,7 @@ describe('tabs and the rider app', () => {
     expect(await screen.findByRole('heading', { name: 'Earn as a rider' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Profile' }));
-    expect(await screen.findByText('Your documents')).toBeInTheDocument();
+    expect(await screen.findByText('Your ID check')).toBeInTheDocument();
     expect(screen.getByText(ME.phone)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();

@@ -6,3 +6,4 @@ export { hotp, matchTotp, totpStep, base32Decode, base32Encode, encrypt, decrypt
 export type { PoolLike, Queryable } from './db.js';
 export { inTransaction } from './db.js';
 export * from './staff.js';
+export * from './names.js';

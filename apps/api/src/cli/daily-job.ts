@@ -8,7 +8,7 @@
  */
 import { SandboxPayouts } from '@project/adapters';
 import { PayoutService, RiderOnboardingService } from '@project/dispatch';
-import { ArrearsService, LendingService } from '@project/finance';
+import { ArrearsService, IdentityCheckService, LendingService } from '@project/finance';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
 import { createMessaging } from '../infra.module.js';
@@ -22,11 +22,13 @@ const messaging = createMessaging(config);
 const lending = new LendingService(pool, now, {
   requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
   requireAsset: config.REQUIRE_ASSET_AT_HANDOVER,
+      requireIdentityCheck: config.REQUIRE_ID_CHECK,
 });
 const arrears = new ArrearsService(pool, lending, messaging, now);
 // Same adapters as the API: swapped for the real provider together.
 const payouts = new PayoutService(pool, new SandboxPayouts(config.COLLECTIONS_WEBHOOK_SECRET), messaging, now);
 const riders = new RiderOnboardingService(pool, messaging, now);
+const identity = new IdentityCheckService(pool, now, messaging);
 
 try {
   const r = await arrears.runDaily();
@@ -41,6 +43,14 @@ try {
   console.log(JSON.stringify({ job: 'daily-rider-documents', ...r }));
 } catch (err) {
   console.error(JSON.stringify({ job: 'daily-rider-documents', error: (err as Error).message }));
+  process.exitCode = 1;
+}
+// Customer IDs: reminders before they expire. Running loans are not touched.
+try {
+  const r = await identity.runDaily();
+  console.log(JSON.stringify({ job: 'daily-id-expiry', ...r }));
+} catch (err) {
+  console.error(JSON.stringify({ job: 'daily-id-expiry', error: (err as Error).message }));
   process.exitCode = 1;
 }
 // Independent of arrears: a failure in one must not stop the other. Does nothing except on the payout weekday.
