@@ -88,6 +88,21 @@ describe('dispatch over HTTP', () => {
     expect((await http.get('/v1/admin/dispatch/pricing').set(bearer('ops')).expect(200)).body.pricing).toMatchObject({ commissionBps: 2000, isPlaceholder: true });
   });
 
+  it('a restricted zone refuses quotes inside it; dispatch staff keep the list, finance can only read it', async () => {
+    const square = [[9.05, 7.48], [9.05, 7.52], [9.09, 7.52], [9.09, 7.48]];
+    const zone = { name: 'Central Area', polygon: square, sourceNote: 'Test boundary, not real' };
+    await http.post('/v1/admin/dispatch/zones').set(bearer('fin')).send(zone).expect(403);
+    await http.get('/v1/admin/dispatch/zones').set(bearer('fin')).expect(200);
+    expect((await http.post('/v1/admin/dispatch/zones').set(bearer('ops')).send({ ...zone, polygon: [[9.0, 7.4], [9.1, 7.5], [9.2, 7.6]] /* a line, not an area */ }).expect(422)).body.error).toBe('invalid');
+    const z = (await http.post('/v1/admin/dispatch/zones').set(bearer('ops')).send(zone).expect(201)).body;
+    const inside = { lat: 9.07, lng: 7.5, address: 'Central Area, by the bank' };
+    const refused = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: inside, dropoff: KARU }).expect(422);
+    expect(refused.body).toMatchObject({ error: 'restricted_zone', message: expect.stringContaining('Central Area') });
+    await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
+    await http.delete(`/v1/admin/dispatch/zones/${z.zoneKey}`).set(bearer('ops')).send({ version: z.version, reason: 'Test zone removed' }).expect(204);
+    expect((await http.get('/v1/admin/dispatch/zones').set(bearer('ops')).expect(200)).body.zones).toEqual([]);
+  });
+
   it('a customer books and pays in the app; the signed payment webhook releases the job', async () => {
     const q = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
     await http.post('/v1/me/dispatch/quotes').set(bearer('uw')).send({ pickup: MARARABA, dropoff: KARU }).expect(403);

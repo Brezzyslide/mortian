@@ -16,6 +16,7 @@ import { Staff } from './pages/Staff';
 import { Products } from './pages/Products';
 import { AssetDetail, Assets } from './pages/Assets';
 import { Deliveries, DispatchPricing, Riders } from './pages/Dispatch';
+import { Zones } from './pages/Zones';
 import { Payouts } from './pages/Payouts';
 import { SandboxInbox } from './pages/SandboxInbox';
 import { TestClock } from './pages/TestClock';
@@ -46,6 +47,7 @@ export const NAV: NavItem[] = [
   { to: '/payouts', label: 'Rider payouts', roles: ['finance', 'manager'], element: <Payouts /> },
   { to: '/office-cash', label: 'Office cash', roles: ['finance', 'manager'], element: <OfficeCash /> },
   { to: '/delivery-pricing', label: 'Delivery pricing', roles: ['dispatch_ops', 'finance', 'manager'], element: <DispatchPricing /> },
+  { to: '/delivery-zones', label: 'Delivery zones', roles: ['dispatch_ops', 'finance', 'manager'], element: <Zones /> },
   { to: '/assets', label: 'Assets', roles: ['dispatch_ops', 'underwriter', 'collections', 'finance', 'manager'], element: <Assets /> },
   { to: '/tiers', label: 'Tiers', roles: ['underwriter', 'manager'], element: <Tiers /> },
   { to: '/templates', label: 'Contract templates', roles: ['underwriter', 'manager'], element: <Templates /> },

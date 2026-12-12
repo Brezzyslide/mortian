@@ -17,6 +17,7 @@ const STATUS: Partial<Record<DispatchError['code'], number>> = {
   same_person: HttpStatus.FORBIDDEN,
   own_job: HttpStatus.FORBIDDEN,
   amount_too_high: HttpStatus.BAD_REQUEST,
+  restricted_zone: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 @Catch(DispatchError)
