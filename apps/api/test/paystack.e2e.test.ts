@@ -82,7 +82,7 @@ describe('Paystack over HTTP', () => {
     await http.post('/v1/admin/lending/products/dispatch/live').set(bearer('root')).send({ live: true }).expect(200);
     await http.post('/v1/admin/dispatch/pricing/seed-placeholder').set(bearer('root')).expect(201);
     const q = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: { lat: 9.0333, lng: 7.5833, address: 'Mararaba' }, dropoff: { lat: 9.0167, lng: 7.5667, address: 'Karu' } }).expect(201);
-    const b = await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '0803 555 0101' }).expect(201);
+    const b = await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '0803 555 0101', parcel: { size: 'small', category: 'documents', declaredValueKobo: '2000000', fragile: false, prohibitedListVersion: 1, prohibitedConfirmed: true } }).expect(201);
     const ref = b.body.reference as string;
     expect(b.body.payUrl).toBe(`https://checkout.paystack.com/${ref}`);
     expect(calls.at(-1)).toMatchObject({

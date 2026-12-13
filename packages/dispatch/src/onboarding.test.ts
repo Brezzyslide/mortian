@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
+import { MemoryDocumentStore, SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { evaluateChecklist, type ChecklistDoc, PHOTO_GRACE_DAYS, PHOTO_REFRESH_DAYS, RIDER_TERMS_VERSION } from './onboarding.js';
 import { DispatchService } from './service.js';
@@ -98,7 +98,7 @@ describe('the onboarding service', () => {
   beforeEach(() => {
     now = NOW;
     messaging = new SandboxMessaging();
-    svc = new DispatchService(db.pool, new SandboxRoutes(), new SandboxCheckout('onboarding-test-secret'), messaging, { codePepper: randomBytes(32) }, () => now);
+    svc = new DispatchService(db.pool, new SandboxRoutes(), new SandboxCheckout('onboarding-test-secret'), messaging, { codePepper: randomBytes(32), photos: new MemoryDocumentStore() }, () => now);
   });
 
   const person = async () => {

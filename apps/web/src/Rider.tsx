@@ -1,6 +1,7 @@
 import { RiderOnboarding } from './RiderOnboarding';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, NoticeError, api } from './api';
+import { ApiError, NoticeError, api, uploadFile } from './api';
+import { shrinkImage } from './shrink';
 import { DeliveriesBlock } from './Deliveries';
 import { isNativeApp, nativeLocation } from './platform';
 import { ErrorBox, Figure, naira, useAction } from './ui';
@@ -25,6 +26,18 @@ interface OfferedJob {
   dropoffAddress: string;
   tripMeters: number;
   toPickupMeters: number;
+  parcel: { size: string; category: string; fragile: boolean } | null;
+}
+const SIZE: Record<string, string> = { small: 'Small', medium: 'Medium (box)', large: 'Large (tie on)' };
+const REFUSE: Record<string, string> = { prohibited: 'Something prohibited is inside', too_big: 'Too big for my bike', not_as_described: 'Not what the sender described' };
+function ParcelLine({ size, category, fragile }: { size: string | null; category: string | null; fragile: boolean | null }) {
+  if (!size) return null;
+  return (
+    <div className="small">
+      {SIZE[size] ?? size} · {category}
+      {fragile && <strong> · Fragile</strong>}
+    </div>
+  );
 }
 interface CurrentJob {
   reference: string;
@@ -41,6 +54,11 @@ interface CurrentJob {
   recipientName: string;
   recipientPhone: string | null;
   packageNote: string | null;
+  parcelSize: string | null;
+  parcelCategory: string | null;
+  fragile: boolean | null;
+  pickupPhoto: boolean;
+  dropoffPhoto: boolean;
   senderName: string | null;
   senderPhone: string | null;
 }
@@ -251,6 +269,7 @@ function Offers({ offers, onAccepted }: { offers: { jobs: OfferedJob[]; cashBloc
             <Figure amount={j.earningKobo} className="figure small-figure" />
             <span className={`badge ${j.paymentMethod === 'cash' ? 'warn' : 'neutral'}`}>{j.paymentMethod === 'cash' ? 'Cash' : 'Prepaid'}</span>
           </div>
+          {j.parcel && <ParcelLine size={j.parcel.size} category={j.parcel.category} fragile={j.parcel.fragile} />}
           <div className="small">From {j.pickupAddress}</div>
           <div className="small">To {j.dropoffAddress}</div>
           <div className="small muted">
@@ -280,6 +299,7 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
         <span className="small muted">{job.reference}</span>
       </div>
       <div className="small">{target.address}</div>
+      <ParcelLine size={job.parcelSize} category={job.parcelCategory} fragile={job.fragile} />
       {job.packageNote && <div className="small muted">Parcel: {job.packageNote}</div>}
       <div className="small muted">{atPickup ? `Sender: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</div>
       <div className="row" style={{ gap: 8 }}>
@@ -294,6 +314,32 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
       </div>
       {!atPickup && job.paymentMethod === 'cash' && <div className="warn small">Collect {naira(job.fareKobo)} in cash before you hand over the parcel.</div>}
       <div className="small">You earn {naira(job.earningKobo)} on this job.</div>
+      {!(atPickup ? job.pickupPhoto : job.dropoffPhoto) ? (
+        <label className="button">
+          {a.busy ? 'Saving…' : atPickup ? 'Take a photo of the parcel' : 'Take a photo at drop-off'}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            disabled={a.busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              void a.run(async () => {
+                const at = await position();
+                await uploadFile(`/rider/jobs/${job.reference}/photos?stage=${atPickup ? 'pickup' : 'dropoff'}`, await shrinkImage(file), {
+                  'x-capture-at': new Date(file.lastModified || Date.now()).toISOString(),
+                  'x-capture-lat': String(at.lat),
+                  'x-capture-lng': String(at.lng),
+                });
+                onDone('Photo saved.');
+              });
+            }}
+          />
+        </label>
+      ) : (
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -317,8 +363,53 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
         </label>
         <button disabled={a.busy || code.length !== 6}>{atPickup ? 'Confirm pickup' : 'Confirm delivery'}</button>
       </form>
+      )}
+      {atPickup && <RefuseParcel reference={job.reference} onDone={onDone} />}
       <ErrorBox error={a.error} />
     </div>
+  );
+}
+
+/** "Can't carry this": before pickup, with a reason. A prohibited item still pays the call-out fee. */
+function RefuseParcel({ reference, onDone }: { reference: string; onDone: (text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const a = useAction();
+  if (!open)
+    return (
+      <button className="link" onClick={() => setOpen(true)}>
+        Can't carry this
+      </button>
+    );
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void a.run(async () => {
+          const r = await api<{ calloutFeeKobo: string }>(`/rider/jobs/${reference}/refuse`, { body: { reason, note: note.trim() || null } });
+          onDone(r.calloutFeeKobo !== '0' ? `Job cancelled. You are paid a call-out fee of ${naira(r.calloutFeeKobo)}.` : 'Job cancelled. The customer is refunded.');
+        });
+      }}
+    >
+      <fieldset>
+        <legend>Why can't you carry it?</legend>
+        {Object.entries(REFUSE).map(([k, v]) => (
+          <label key={k} className="radio">
+            <input type="radio" name="refuse" checked={reason === k} onChange={() => setReason(k)} required /> {v}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        Note (optional)
+        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
+      </label>
+      <button disabled={a.busy || !reason}>Cancel this job</button>{' '}
+      <button type="button" className="link" onClick={() => setOpen(false)}>
+        Back
+      </button>
+      <ErrorBox error={a.error} />
+    </form>
   );
 }
 

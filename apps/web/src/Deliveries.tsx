@@ -1,3 +1,4 @@
+import { toKobo } from './Application';
 import { useEffect, useState } from 'react';
 import { api, message } from './api';
 import { MapPicker, type Place } from './MapPicker';
@@ -69,7 +70,17 @@ export function DeliveriesBlock({ go }: { go: (p: string) => void }) {
   );
 }
 
-type Quote = { quoteId: string; fareKobo: string; distanceMeters: number; expiresAt: string; isPlaceholderPricing: boolean };
+type Quote = {
+  quoteId: string;
+  fareKobo: string;
+  distanceMeters: number;
+  expiresAt: string;
+  isPlaceholderPricing: boolean;
+  liabilityCapKobo: string;
+  prohibitedItems: { version: number; items: string[] };
+};
+const SIZES = { small: 'Small: fits a backpack', medium: 'Medium: fits a delivery box', large: 'Large: needs to be tied on' } as const;
+const CATEGORIES = { documents: 'Documents', food: 'Food', clothing: 'Clothing', electronics: 'Electronics', other: 'Other' } as const;
 
 /** Pickup → drop-off → price → recipient and payment → booked. */
 export function SendParcel({ go }: { go: (p: string) => void }) {
@@ -81,6 +92,14 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageNote, setPackageNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'in_app'>('cash');
+  const [size, setSize] = useState<keyof typeof SIZES | ''>('');
+  const [category, setCategory] = useState<keyof typeof CATEGORIES | ''>('');
+  const [value, setValue] = useState('');
+  const [fragile, setFragile] = useState(false);
+  const [noProhibited, setNoProhibited] = useState(false);
+  const [ownRisk, setOwnRisk] = useState(false);
+  const valueKobo = toKobo(value);
+  const overCap = !!quote && !!valueKobo && BigInt(valueKobo) > BigInt(quote.liabilityCapKobo);
   const [notice, setNotice] = useState<string | null>(null);
   const a = useAction();
 
@@ -102,7 +121,22 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
         return;
       }
       const job = await api<Delivery>('/me/dispatch/jobs', {
-        body: { quoteId: quote!.quoteId, paymentMethod, recipientName: recipientName.trim(), recipientPhone, packageNote: packageNote.trim() || null },
+        body: {
+          quoteId: quote!.quoteId,
+          paymentMethod,
+          recipientName: recipientName.trim(),
+          recipientPhone,
+          packageNote: packageNote.trim() || null,
+          parcel: {
+            size,
+            category,
+            declaredValueKobo: valueKobo,
+            fragile,
+            prohibitedListVersion: quote!.prohibitedItems.version,
+            prohibitedConfirmed: noProhibited,
+            ...(overCap ? { acceptOverCap: ownRisk } : {}),
+          },
+        },
       });
       go(`/app/deliveries/${job.reference}`);
     });
@@ -171,6 +205,54 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
             <input value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} inputMode="tel" placeholder="0803 123 4567" required />
           </label>
           <p className="small muted">We text them a code to give the rider when the parcel arrives.</p>
+          <fieldset>
+            <legend>How big is it?</legend>
+            {(Object.keys(SIZES) as (keyof typeof SIZES)[]).map((k) => (
+              <label key={k} className="radio">
+                <input type="radio" name="size" checked={size === k} onChange={() => setSize(k)} required /> {SIZES[k]}
+              </label>
+            ))}
+          </fieldset>
+          <label>
+            What type of item?
+            <select value={category} onChange={(e) => setCategory(e.target.value as keyof typeof CATEGORIES)} required>
+              <option value="">Choose…</option>
+              {Object.entries(CATEGORIES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            What is it worth? (₦)
+            <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" placeholder="e.g. 20,000" required />
+          </label>
+          <p className="small muted">If it is lost or damaged we pay its value, up to {naira(quote.liabilityCapKobo)}.</p>
+          {overCap && (
+            <div className="notice" role="status">
+              <p className="small">
+                This is worth more than {naira(quote.liabilityCapKobo)}. Anything above that travels at your own risk. You can cancel now at no charge.
+              </p>
+              <label className="check">
+                <input type="checkbox" checked={ownRisk} onChange={(e) => setOwnRisk(e.target.checked)} required /> I understand and want to send it
+              </label>
+            </div>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} /> Fragile: handle with care
+          </label>
+          <div className="panel">
+            <strong className="small">We cannot carry:</strong>
+            <ul className="small">
+              {quote.prohibitedItems.items.map((i) => (
+                <li key={i}>{i}</li>
+              ))}
+            </ul>
+            <label className="check">
+              <input type="checkbox" checked={noProhibited} onChange={(e) => setNoProhibited(e.target.checked)} required /> Nothing on this list is inside. The rider may refuse it if it is.
+            </label>
+          </div>
           <label>
             What is it? (optional)
             <input value={packageNote} onChange={(e) => setPackageNote(e.target.value)} maxLength={300} placeholder="e.g. Documents in an envelope" />
@@ -184,7 +266,9 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
               <input type="radio" name="pay" checked={paymentMethod === 'in_app'} onChange={() => setPaymentMethod('in_app')} /> Pay now (card or transfer)
             </label>
           </fieldset>
-          <button disabled={a.busy || recipientName.trim().length < 2 || recipientPhone.trim().length < 7}>Book for {naira(quote.fareKobo)}</button>
+          <button disabled={a.busy || recipientName.trim().length < 2 || recipientPhone.trim().length < 7 || !size || !category || !valueKobo || !noProhibited || (overCap && !ownRisk)}>
+            Book for {naira(quote.fareKobo)}
+          </button>
         </form>
       )}
       <ErrorBox error={a.error} />

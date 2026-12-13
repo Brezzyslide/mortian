@@ -1,5 +1,5 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Checkout, Messaging, Point, RefundOutcome, Routes } from '@project/adapters';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { Checkout, DocumentStore, Messaging, Point, RefundOutcome, Routes } from '@project/adapters';
 import { haversineMeters, RefundRejectedError } from '@project/adapters';
 import { formatNaira, kobo } from '@project/domain';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
@@ -7,6 +7,7 @@ import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger'
 import { RiderOnboardingService } from './onboarding.js';
 import { lagosDay } from './time.js';
 import { DeliveryZoneService } from './zones.js';
+import { canCarry, currentProhibitedList, validateParcel, type Parcel, type ParcelInput, type RefusalReason, REFUSAL_REASONS } from './parcels.js';
 
 /** Dispatch book accounts. Nothing here ever touches the financing book. */
 export const dsp = {
@@ -20,6 +21,8 @@ export const dsp = {
   officeCash: 'dsp:cash:office',
   /** Fares for deliveries the company booked (buy and deliver), owed by the company to this book. */
   companyDeliveries: 'dsp:receivable:company_deliveries',
+  /** Call-out fees the company pays riders who refuse a prohibited cash parcel (no prepaid fare to take it from). */
+  calloutExpense: 'dsp:expense:callout',
 };
 
 export class DispatchError extends Error {
@@ -52,7 +55,11 @@ export class DispatchError extends Error {
       | 'link_open'
       | 'receipt_used'
       | 'not_buy_and_deliver'
-      | 'already_booked',
+      | 'already_booked'
+      | 'needs_box'
+      | 'photo_required'
+      | 'invalid_photo'
+      | 'not_configured',
     message?: string,
   ) {
     super(message ?? code);
@@ -66,6 +73,10 @@ export interface PricingInput {
   commissionBps: number;
   cashDebtLimitKobo: bigint;
   searchRadiusM: number;
+  /** Most the company pays for a lost or damaged parcel. Placeholder until decided. */
+  liabilityCapKobo?: bigint;
+  /** Paid to a rider who refuses a prohibited parcel at pickup. Placeholder until decided. */
+  calloutFeeKobo?: bigint;
 }
 
 /** Placeholder prices for testing. Not market research: set real ones in the console. */
@@ -76,7 +87,12 @@ export const PLACEHOLDER_PRICING: PricingInput = {
   commissionBps: 2000, // 20%
   cashDebtLimitKobo: 500_000n, // ₦5,000
   searchRadiusM: 5000,
+  liabilityCapKobo: 5_000_000n, // ₦50,000
+  calloutFeeKobo: 50_000n, // ₦500
 };
+/** Camera photos at pickup and drop-off: taken now, at most this old. */
+const PHOTO_MAX_AGE_MS = 15 * 60 * 1000;
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 
 export const QUOTE_TTL_MS = 10 * 60 * 1000;
 const CODE_ATTEMPTS = 5;
@@ -107,7 +123,14 @@ interface JobRow {
   dropoff_lng: number;
   pickup_lat: number;
   pickup_lng: number;
+  parcel_size: string | null;
+  paid_entry_id: string | null;
 }
+
+/** Parcel columns in the order parcelValues fills them; prohibited_confirmed_at takes the booking time. */
+const PARCEL_COLUMNS = 'parcel_size, parcel_category, declared_value_kobo, fragile, liability_cap_kobo, over_cap_accepted, prohibited_confirmed_at, prohibited_list_version';
+const parcelValues = (p: Parcel, capKobo: string) => [p.size, p.category, p.declaredValueKobo.toString(), p.fragile, capKobo, p.overCapAccepted, p.prohibitedListVersion];
+const parcelDetails = (p: Parcel) => ({ size: p.size, category: p.category, declaredValueKobo: p.declaredValueKobo.toString(), fragile: p.fragile, prohibitedListVersion: p.prohibitedListVersion, overCapAccepted: p.overCapAccepted });
 
 async function inTx<T>(pool: PoolLike, fn: (tx: Queryable) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -184,7 +207,7 @@ export class DispatchService {
     private readonly routes: Routes,
     private readonly checkout: Checkout,
     private readonly messaging: Messaging,
-    private readonly opts: { codePepper: Buffer },
+    private readonly opts: { codePepper: Buffer; photos: DocumentStore },
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.onboarding = new RiderOnboardingService(pool, messaging, clock);
@@ -221,6 +244,8 @@ export class DispatchService {
       search_radius_m: number;
       is_placeholder: boolean;
       created_at: Date;
+      liability_cap_kobo: string;
+      callout_fee_kobo: string;
     }>('SELECT * FROM dispatch_pricing ORDER BY version DESC LIMIT 1');
     const r = rows[0];
     if (!r) return null;
@@ -234,6 +259,8 @@ export class DispatchService {
       commissionBps: r.commission_bps,
       cashDebtLimitKobo: BigInt(r.cash_debt_limit_kobo),
       searchRadiusM: r.search_radius_m,
+      liabilityCapKobo: BigInt(r.liability_cap_kobo),
+      calloutFeeKobo: BigInt(r.callout_fee_kobo),
     };
   }
 
@@ -241,13 +268,39 @@ export class DispatchService {
   async setPricing(p: PricingInput, actorId: string | null, isPlaceholder = false) {
     if (p.minFareKobo <= 0n || p.baseFareKobo < 0n || p.perKmKobo < 0n || p.cashDebtLimitKobo < 0n) throw new DispatchError('no_pricing', 'Prices must not be negative');
     if (p.commissionBps < 0 || p.commissionBps > 5000) throw new DispatchError('no_pricing', 'Commission must be between 0% and 50%');
+    // Unset: keep the cap and call-out fee in force (or the placeholders on first set-up).
+    const prev = await this.currentPricing();
+    const cap = p.liabilityCapKobo ?? prev?.liabilityCapKobo ?? PLACEHOLDER_PRICING.liabilityCapKobo!;
+    const callout = p.calloutFeeKobo ?? prev?.calloutFeeKobo ?? PLACEHOLDER_PRICING.calloutFeeKobo!;
+    if (cap < 0n || callout < 0n) throw new DispatchError('no_pricing', 'Prices must not be negative');
     const { rows } = await this.pool.query<{ id: string }>(
-      `INSERT INTO dispatch_pricing (base_fare_kobo, per_km_kobo, min_fare_kobo, commission_bps, cash_debt_limit_kobo, search_radius_m, is_placeholder, created_by, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [p.baseFareKobo.toString(), p.perKmKobo.toString(), p.minFareKobo.toString(), p.commissionBps, p.cashDebtLimitKobo.toString(), p.searchRadiusM, isPlaceholder, actorId, this.clock()],
+      `INSERT INTO dispatch_pricing (base_fare_kobo, per_km_kobo, min_fare_kobo, commission_bps, cash_debt_limit_kobo, search_radius_m, is_placeholder, created_by, created_at,
+                                     liability_cap_kobo, callout_fee_kobo)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [p.baseFareKobo.toString(), p.perKmKobo.toString(), p.minFareKobo.toString(), p.commissionBps, p.cashDebtLimitKobo.toString(), p.searchRadiusM, isPlaceholder, actorId, this.clock(), cap.toString(), callout.toString()],
     );
-    await recordAudit(this.pool, { actorId, actorKind: actorId ? 'person' : 'system', action: 'dispatch.pricing_set', subjectType: 'dispatch_pricing', subjectId: rows[0]!.id, details: { ...p, baseFareKobo: String(p.baseFareKobo), perKmKobo: String(p.perKmKobo), minFareKobo: String(p.minFareKobo), cashDebtLimitKobo: String(p.cashDebtLimitKobo) } });
+    await recordAudit(this.pool, { actorId, actorKind: actorId ? 'person' : 'system', action: 'dispatch.pricing_set', subjectType: 'dispatch_pricing', subjectId: rows[0]!.id, details: { ...p, baseFareKobo: String(p.baseFareKobo), perKmKobo: String(p.perKmKobo), minFareKobo: String(p.minFareKobo), cashDebtLimitKobo: String(p.cashDebtLimitKobo), liabilityCapKobo: String(cap), calloutFeeKobo: String(callout) } });
     return rows[0]!.id;
+  }
+
+  /** The prohibited-items list in force; senders confirm it at booking. */
+  async prohibitedList() {
+    return currentProhibitedList(this.pool);
+  }
+
+  /** Staff publish a new version of the list. Bookings keep the version their sender confirmed. */
+  async setProhibitedList(items: string[], staffId: string) {
+    const clean = [...new Set(items.map((i) => i.trim().replace(/\s+/g, ' ')).filter(Boolean))];
+    if (clean.length < 1 || clean.length > 40 || clean.some((i) => i.length < 3 || i.length > 80)) {
+      throw new DispatchError('invalid_status', 'One to 40 items, each 3 to 80 characters');
+    }
+    const { rows } = await this.pool.query<{ version: number }>('INSERT INTO prohibited_item_list (items, created_by, created_at) VALUES ($1, $2, $3) RETURNING version', [
+      JSON.stringify(clean),
+      staffId,
+      this.clock(),
+    ]);
+    await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.prohibited_list_set', subjectType: 'prohibited_item_list', subjectId: String(rows[0]!.version), details: { items: clean } });
+    return { version: rows[0]!.version, items: clean };
   }
 
   // ---------------- riders ----------------
@@ -389,7 +442,17 @@ export class DispatchService {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
       [customerId, pricing.id, pickup.lat, pickup.lng, pickup.address.trim(), dropoff.lat, dropoff.lng, dropoff.address.trim(), route.distanceMeters, route.source, fare.toString(), commission.toString(), this.clock(), expiresAt],
     );
-    return { quoteId: rows[0]!.id, fareKobo: fare.toString(), distanceMeters: route.distanceMeters, expiresAt, isPlaceholderPricing: pricing.isPlaceholder };
+    const list = await currentProhibitedList(this.pool);
+    return {
+      quoteId: rows[0]!.id,
+      fareKobo: fare.toString(),
+      distanceMeters: route.distanceMeters,
+      expiresAt,
+      isPlaceholderPricing: pricing.isPlaceholder,
+      // What the booking form shows: the most we pay for a lost or damaged parcel, and the list to confirm.
+      liabilityCapKobo: pricing.liabilityCapKobo.toString(),
+      prohibitedItems: list,
+    };
   }
 
   /** Six digits derived from the job id with a secret: never stored, shown to the people who need it. */
@@ -403,34 +466,38 @@ export class DispatchService {
 
   async book(
     customerId: string,
-    input: { quoteId: string; paymentMethod: 'cash' | 'in_app'; recipientName: string; recipientPhone: string; packageNote?: string | null },
+    input: { quoteId: string; paymentMethod: 'cash' | 'in_app'; recipientName: string; recipientPhone: string; packageNote?: string | null; parcel: ParcelInput | null | undefined },
   ) {
     const phone = normalizeNigerianMobile(input.recipientPhone);
     if (!phone) throw new DispatchError('invalid_phone', 'Enter the recipient’s Nigerian mobile number');
     const job = await inTx(this.pool, async (tx) => {
       const q = (
-        await tx.query<{ id: string; fare_kobo: string; commission_kobo: string; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number }>(
-          'SELECT id, fare_kobo, commission_kobo, expires_at, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng FROM dispatch_quote WHERE id = $1 AND customer_id = $2 FOR UPDATE',
+        await tx.query<{ id: string; fare_kobo: string; commission_kobo: string; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number; liability_cap_kobo: string }>(
+          `SELECT q.id, q.fare_kobo, q.commission_kobo, q.expires_at, q.pickup_lat, q.pickup_lng, q.dropoff_lat, q.dropoff_lng, p.liability_cap_kobo
+             FROM dispatch_quote q JOIN dispatch_pricing p ON p.id = q.pricing_id WHERE q.id = $1 AND q.customer_id = $2 FOR UPDATE OF q`,
           [input.quoteId, customerId],
         )
       ).rows[0];
       if (!q) throw new DispatchError('not_found', 'Quote not found');
       if (q.expires_at < this.clock()) throw new DispatchError('quote_expired', 'This price has expired. Get a new quote.');
+      // The cap is the one quoted; the list is the one in force now.
+      const parcel = validateParcel(input.parcel, { listVersion: (await currentProhibitedList(tx)).version, capKobo: BigInt(q.liability_cap_kobo) });
       // A zone added after the quote still applies.
       await this.assertAllowed({ lat: q.pickup_lat, lng: q.pickup_lng }, { lat: q.dropoff_lat, lng: q.dropoff_lng }, tx);
       const id = randomUUID();
       try {
         const { rows } = await tx.query<{ id: string; reference: string; status: string }>(
           `INSERT INTO dispatch_job (id, customer_id, quote_id, payment_method, status, fare_kobo, commission_kobo, recipient_name, recipient_phone,
-                                     package_note, pickup_code_hash, delivery_code_hash, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, reference, status`,
+                                     package_note, pickup_code_hash, delivery_code_hash, created_at, ${PARCEL_COLUMNS})
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $13, $20) RETURNING id, reference, status`,
           [
             id, customerId, q.id, input.paymentMethod, input.paymentMethod === 'in_app' ? 'awaiting_payment' : 'searching',
             q.fare_kobo, q.commission_kobo, input.recipientName.trim(), phone, input.packageNote?.trim() || null,
             this.codeHash(this.code(id, 'pickup')), this.codeHash(this.code(id, 'delivery')), this.clock(),
+            ...parcelValues(parcel, q.liability_cap_kobo),
           ],
         );
-        await this.event(tx, id, 'booked', customerId, null, { paymentMethod: input.paymentMethod });
+        await this.event(tx, id, 'booked', customerId, null, { paymentMethod: input.paymentMethod, parcel: parcelDetails(parcel) });
         return rows[0]!;
       } catch (e) {
         if ((e as { constraint?: string }).constraint === 'dispatch_job_quote_id_key') throw new DispatchError('quote_used', 'This quote has already been booked');
@@ -462,8 +529,8 @@ export class DispatchService {
       const pricing = await this.currentPricing();
       if (!pricing) return;
       const j = (
-        await this.pool.query<{ customer_id: string; payment_method: string; fare_kobo: string; commission_kobo: string; pickup_lat: number; pickup_lng: number; pickup_address: string }>(
-          `SELECT j.customer_id, j.payment_method, j.fare_kobo, j.commission_kobo, q.pickup_lat, q.pickup_lng, q.pickup_address
+        await this.pool.query<{ customer_id: string; payment_method: string; fare_kobo: string; commission_kobo: string; pickup_lat: number; pickup_lng: number; pickup_address: string; parcel_size: string | null }>(
+          `SELECT j.customer_id, j.payment_method, j.fare_kobo, j.commission_kobo, q.pickup_lat, q.pickup_lng, q.pickup_address, j.parcel_size
              FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id WHERE j.reference = $1 AND j.status = 'searching'`,
           [reference],
         )
@@ -482,6 +549,7 @@ export class DispatchService {
         if (r.last_lat === null || r.last_lng === null) continue;
         if (haversineMeters({ lat: r.last_lat, lng: r.last_lng }, { lat: j.pickup_lat, lng: j.pickup_lng }) > pricing.searchRadiusM) continue;
         if (j.payment_method === 'cash' && (await this.cashDebt(this.pool, r.reference)) > pricing.cashDebtLimitKobo) continue;
+        if (!canCarry(j.parcel_size, await this.hasBox(this.pool, r.person_id))) continue;
         this.push(r.person_id, 'push_job_nearby', { earning, pickup: j.pickup_address, reference });
       }
     } catch {
@@ -678,8 +746,12 @@ export class DispatchService {
       id: string; reference: string; status: string; payment_method: string; fare_kobo: string; recipient_name: string; recipient_phone: string;
       pickup_address: string; dropoff_address: string; distance_m: number; created_at: Date; delivered_at: Date | null; cancel_reason: string | null;
       rider_name: string | null; rider_phone: string | null; rider_ref: string | null; pay_url: string | null;
+      parcel_size: string | null; parcel_category: string | null; declared_value_kobo: string | null; fragile: boolean | null;
+      liability_cap_kobo: string | null; over_cap_accepted: boolean | null; prohibited_list_version: number | null; refused_reason: string | null; refused_note: string | null;
     }>(
       `SELECT j.id, j.reference, j.status, j.payment_method, j.fare_kobo, j.recipient_name, j.recipient_phone, j.pay_url,
+              j.parcel_size, j.parcel_category, j.declared_value_kobo, j.fragile, j.liability_cap_kobo, j.over_cap_accepted, j.prohibited_list_version,
+              j.refused_reason, j.refused_note,
               q.pickup_address, q.dropoff_address, q.distance_m, j.created_at, j.delivered_at, j.cancel_reason,
               p.full_name AS rider_name, p.phone AS rider_phone, r.reference AS rider_ref
          FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id
@@ -707,6 +779,18 @@ export class DispatchService {
       createdAt: j.created_at,
       deliveredAt: j.delivered_at,
       cancelReason: j.cancel_reason,
+      parcel: j.parcel_size
+        ? {
+            size: j.parcel_size,
+            category: j.parcel_category,
+            declaredValueKobo: j.declared_value_kobo,
+            fragile: j.fragile,
+            liabilityCapKobo: j.liability_cap_kobo,
+            overCapAccepted: j.over_cap_accepted,
+            prohibitedListVersion: j.prohibited_list_version,
+          }
+        : null,
+      refused: j.refused_reason ? { reason: j.refused_reason, note: j.refused_note } : null,
       // Only while it can still be paid.
       payUrl: j.status === 'awaiting_payment' ? j.pay_url : null,
       refund: await this.customerRefund(j.id),
@@ -742,11 +826,14 @@ export class DispatchService {
     accountReference: string,
     pickup: Point & { address: string },
     dropoff: Point & { address: string },
+    parcel: { size: unknown; category: unknown; fragile: unknown; prohibitedListVersion: unknown; prohibitedConfirmed: unknown } | null | undefined,
   ) {
     const fa = (
-      await this.pool.query<{ id: string; status: string; product_code: string; person_id: string; full_name: string | null; phone: string | null; item: string | null }>(
-        `SELECT fa.id, fa.status, fa.product_code, fa.person_id, p.full_name, p.phone, a.make || ' ' || a.model AS item
+      await this.pool.query<{ id: string; status: string; product_code: string; person_id: string; full_name: string | null; phone: string | null; item: string | null; price_kobo: string | null }>(
+        `SELECT fa.id, fa.status, fa.product_code, fa.person_id, p.full_name, p.phone, a.make || ' ' || a.model AS item,
+                COALESCE(NULLIF(a.cost_kobo, 0)::text, t.terms->>'assetPriceKobo') AS price_kobo
            FROM finance_account fa JOIN person p ON p.id = fa.person_id LEFT JOIN asset a ON a.finance_account_id = fa.id
+           LEFT JOIN term_snapshot t ON t.id = fa.current_snapshot_id
           WHERE fa.reference = $1`,
         [accountReference],
       )
@@ -755,22 +842,30 @@ export class DispatchService {
     if (fa.product_code !== 'purchase_and_deliver') throw new DispatchError('not_buy_and_deliver', 'Only buy-and-deliver accounts are delivered this way');
     if (!['active', 'in_arrears'].includes(fa.status)) throw new DispatchError('invalid_status', 'Book the delivery once the account has started');
     if (!fa.phone || !fa.full_name) throw new DispatchError('invalid_phone', 'The customer has no name or phone on file');
+    if (!fa.price_kobo) throw new DispatchError('invalid_status', 'Record the item bought (with what it cost) before booking its delivery');
     const q = await this.quote(fa.person_id, pickup, dropoff);
+    // Same fields as a customer booking, filled by staff; the declared value is what the item cost
+    // us (the asset record), else the approved price. It is the company's own goods, so a value above the cap is the company's risk.
+    const p = validateParcel(
+      { ...(parcel ?? {}), declaredValueKobo: fa.price_kobo, acceptOverCap: true } as ParcelInput,
+      { listVersion: (await currentProhibitedList(this.pool)).version, capKobo: BigInt(q.liabilityCapKobo) },
+    );
     const id = randomUUID();
     const job = await inTx(this.pool, async (tx) => {
       try {
         const { rows } = await tx.query<{ id: string; reference: string; status: string }>(
           `INSERT INTO dispatch_job (id, customer_id, quote_id, payment_method, status, fare_kobo, commission_kobo, recipient_name, recipient_phone,
-                                     package_note, pickup_code_hash, delivery_code_hash, created_at, finance_account_id, booked_by)
-           SELECT $1, $2, q.id, 'company', 'searching', q.fare_kobo, q.commission_kobo, $3, $4, $5, $6, $7, $8, $9, $10
+                                     package_note, pickup_code_hash, delivery_code_hash, created_at, finance_account_id, booked_by, ${PARCEL_COLUMNS})
+           SELECT $1, $2, q.id, 'company', 'searching', q.fare_kobo, q.commission_kobo, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16, $17, $8, $18
              FROM dispatch_quote q WHERE q.id = $11
            RETURNING id, reference, status`,
           [
             id, fa.person_id, fa.full_name, fa.phone, `${accountReference}: ${fa.item ?? 'item bought for you'}`.slice(0, 300),
             this.codeHash(this.code(id, 'pickup')), this.codeHash(this.code(id, 'delivery')), this.clock(), fa.id, staffId, q.quoteId,
+            ...parcelValues(p, q.liabilityCapKobo),
           ],
         );
-        await this.event(tx, id, 'booked', staffId, null, { paymentMethod: 'company', financeAccount: accountReference });
+        await this.event(tx, id, 'booked', staffId, null, { paymentMethod: 'company', financeAccount: accountReference, parcel: parcelDetails(p) });
         await recordAudit(tx, { actorId: staffId, actorKind: 'person', action: 'dispatch.company_delivery_booked', subjectType: 'finance_account', subjectId: accountReference, details: { job: rows[0]!.reference, fareKobo: q.fareKobo } });
         return rows[0]!;
       } catch (e) {
@@ -830,7 +925,7 @@ export class DispatchService {
   }
 
   /** A paid job's refund is asked for straight after the cancel commits; failure never undoes the cancel. */
-  private async afterCancel(r: { reference: string; status: string; refundKobo: string; refundReference: string | null }) {
+  private async afterCancel<T extends { reference: string; status: string; refundKobo: string; refundReference: string | null }>(r: T) {
     if (!r.refundReference) return r;
     const refund = await this.requestRefund(r.refundReference, null).catch(() => null);
     return { ...r, refundStatus: refund?.status ?? 'pending' };
@@ -1001,16 +1096,19 @@ export class DispatchService {
     if (r.last_lat === null || r.last_lng === null) return { jobs: [], cashBlocked: false };
     const pricing = (await this.currentPricing())!;
     const cashBlocked = (await this.cashDebt(this.pool, r.reference)) > pricing.cashDebtLimitKobo;
-    const { rows } = await this.pool.query<{ reference: string; payment_method: string; fare_kobo: string; commission_kobo: string; pickup_lat: number; pickup_lng: number; pickup_address: string; dropoff_address: string; distance_m: number; customer_id: string }>(
-      `SELECT j.reference, j.payment_method, j.fare_kobo, j.commission_kobo, q.pickup_lat, q.pickup_lng, q.pickup_address, q.dropoff_address, q.distance_m, j.customer_id
+    const { rows } = await this.pool.query<{ reference: string; payment_method: string; fare_kobo: string; commission_kobo: string; pickup_lat: number; pickup_lng: number; pickup_address: string; dropoff_address: string; distance_m: number; customer_id: string; parcel_size: string | null; parcel_category: string | null; fragile: boolean | null }>(
+      `SELECT j.reference, j.payment_method, j.fare_kobo, j.commission_kobo, q.pickup_lat, q.pickup_lng, q.pickup_address, q.dropoff_address, q.distance_m, j.customer_id,
+              j.parcel_size, j.parcel_category, j.fragile
          FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id
         WHERE j.status = 'searching' AND j.customer_id <> $1 ORDER BY j.created_at LIMIT 200`,
       [riderId],
     );
     const here = { lat: r.last_lat, lng: r.last_lng };
+    const box = await this.hasBox(this.pool, riderId);
     const jobs = rows
       .map((j) => ({ ...j, toPickupM: Math.round(haversineMeters(here, { lat: j.pickup_lat, lng: j.pickup_lng })) }))
-      .filter((j) => j.toPickupM <= pricing.searchRadiusM && !(cashBlocked && j.payment_method === 'cash'))
+      // A Large parcel is never offered to a rider without a delivery box.
+      .filter((j) => j.toPickupM <= pricing.searchRadiusM && !(cashBlocked && j.payment_method === 'cash') && canCarry(j.parcel_size, box))
       .sort((a, b) => a.toPickupM - b.toPickupM)
       .slice(0, 20)
       .map((j) => ({
@@ -1022,8 +1120,14 @@ export class DispatchService {
         dropoffAddress: j.dropoff_address,
         tripMeters: j.distance_m,
         toPickupMeters: j.toPickupM,
+        parcel: j.parcel_size ? { size: j.parcel_size, category: j.parcel_category, fragile: j.fragile } : null,
       }));
     return { jobs, cashBlocked };
+  }
+
+  /** Whether the rider's current bike has a delivery box. No bike on record: no box. */
+  private async hasBox(q: Queryable, riderId: string): Promise<boolean> {
+    return (await q.query<{ has_box: boolean }>('SELECT has_box FROM rider_vehicle WHERE person_id = $1 AND retired_at IS NULL', [riderId])).rows[0]?.has_box ?? false;
   }
 
   /** First rider to accept wins. One live job per rider. */
@@ -1035,6 +1139,7 @@ export class DispatchService {
       if (!job) throw new DispatchError('not_found');
       if (job.customer_id === riderId) throw new DispatchError('own_job');
       if (job.status !== 'searching') throw new DispatchError('job_taken', 'Another rider took this job');
+      if (!canCarry(job.parcel_size, await this.hasBox(tx, riderId))) throw new DispatchError('needs_box', 'This parcel is Large and needs a delivery box on your bike');
       if (job.payment_method === 'cash') {
         const pricing = (await this.currentPricing(tx))!;
         if ((await this.cashDebt(tx, r.reference)) > pricing.cashDebtLimitKobo) throw new DispatchError('cash_debt_limit', 'Settle the commission you owe before taking cash jobs');
@@ -1071,6 +1176,7 @@ export class DispatchService {
   /** At pickup the rider enters the sender's code; the recipient is then texted the delivery code. */
   async pickup(riderId: string, reference: string, code: string, at: Point) {
     const job = await this.riderJob(riderId, reference, 'accepted');
+    await this.assertPhoto(job.id, 'pickup');
     await this.checkCode(job, 'pickup', code);
     await inTx(this.pool, async (tx) => {
       const locked = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE id = $1 FOR UPDATE', [job.id])).rows[0]!;
@@ -1090,6 +1196,7 @@ export class DispatchService {
    */
   async deliver(riderId: string, reference: string, code: string, at: Point) {
     const job = await this.riderJob(riderId, reference, 'picked_up');
+    await this.assertPhoto(job.id, 'dropoff');
     await this.checkCode(job, 'delivery', code);
     return inTx(this.pool, async (tx) => {
       const locked = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE id = $1 FOR UPDATE', [job.id])).rows[0]!;
@@ -1144,6 +1251,129 @@ export class DispatchService {
     });
   }
 
+  // ---------------- photos and refusals at pickup ----------------
+
+  /**
+   * A camera photo of the parcel at pickup or drop-off, kept with the job for disputes. Taken in
+   * the app's camera step with its time and location; one from the gallery (old, or without a
+   * location) is refused. Pickup photos while the job is accepted, drop-off photos once picked up.
+   */
+  async addPhoto(riderId: string, reference: string, stage: 'pickup' | 'dropoff', body: Buffer, capture: { at: Date; lat: number; lng: number }) {
+    const job = await this.riderJob(riderId, reference, stage === 'pickup' ? 'accepted' : 'picked_up');
+    const type = body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff ? 'image/jpeg' : body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'image/png' : null;
+    if (!type) throw new DispatchError('invalid_photo', 'Send a JPEG or PNG photo');
+    if (body.length > PHOTO_MAX_BYTES) throw new DispatchError('invalid_photo', 'The photo is too large (8 MB at most)');
+    const age = this.clock().getTime() - capture.at.getTime();
+    if (Number.isNaN(age) || age > PHOTO_MAX_AGE_MS || age < -2 * 60 * 1000) throw new DispatchError('photo_required', 'Take the photo now with the camera');
+    if (!Number.isFinite(capture.lat) || !Number.isFinite(capture.lng) || Math.abs(capture.lat) > 90 || Math.abs(capture.lng) > 180) {
+      throw new DispatchError('photo_required', 'Turn on location so the photo carries where it was taken');
+    }
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    const key = `kyc/jobs/${job.id}/${randomUUID()}.${type === 'image/png' ? 'png' : 'jpg'}`;
+    await this.opts.photos.put(key, body, type);
+    await inTx(this.pool, async (tx) => {
+      await tx.query(
+        `INSERT INTO dispatch_job_photo (job_id, stage, storage_key, sha256, content_type, size_bytes, captured_at, capture_lat, capture_lng, uploaded_by, uploaded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [job.id, stage, key, sha256, type, body.length, capture.at, capture.lat, capture.lng, riderId, this.clock()],
+      );
+      await this.event(tx, job.id, `photo_${stage}`, riderId, { lat: capture.lat, lng: capture.lng }, { sha256 });
+    });
+    return { reference, stage, sha256 };
+  }
+
+  private async assertPhoto(jobId: string, stage: 'pickup' | 'dropoff') {
+    const has = (await this.pool.query('SELECT 1 FROM dispatch_job_photo WHERE job_id = $1 AND stage = $2', [jobId, stage])).rowCount;
+    if (!has) throw new DispatchError('photo_required', stage === 'pickup' ? 'Take a photo of the parcel before pickup' : 'Take a photo of the parcel at drop-off');
+  }
+
+  /** Staff: a job's photos, newest first. */
+  async jobPhotos(reference: string) {
+    const { rows } = await this.pool.query<{ id: string; stage: string; captured_at: Date; capture_lat: number; capture_lng: number; sha256: string; uploaded_at: Date }>(
+      `SELECT ph.id, ph.stage, ph.captured_at, ph.capture_lat, ph.capture_lng, ph.sha256, ph.uploaded_at
+         FROM dispatch_job_photo ph JOIN dispatch_job j ON j.id = ph.job_id WHERE j.reference = $1 ORDER BY ph.uploaded_at DESC`,
+      [reference],
+    );
+    return rows.map((r) => ({ id: r.id, stage: r.stage, capturedAt: r.captured_at, lat: r.capture_lat, lng: r.capture_lng, sha256: r.sha256, uploadedAt: r.uploaded_at }));
+  }
+
+  async jobPhotoFile(reference: string, photoId: string): Promise<{ body: Buffer; contentType: string }> {
+    const r = (
+      await this.pool.query<{ storage_key: string; content_type: string }>(
+        'SELECT ph.storage_key, ph.content_type FROM dispatch_job_photo ph JOIN dispatch_job j ON j.id = ph.job_id WHERE j.reference = $1 AND ph.id = $2',
+        [reference, photoId],
+      )
+    ).rows[0];
+    if (!r) throw new DispatchError('not_found');
+    return { body: await this.opts.photos.get(r.storage_key), contentType: r.content_type };
+  }
+
+  /**
+   * The rider cannot carry it ("Can't carry this"), before pickup. The job is cancelled and the
+   * customer refunded in full, except for a prohibited item: then the rider is paid the call-out
+   * fee from the quote's pricing and the customer gets the rest. Cash and company jobs have no
+   * prepaid fare to take the fee from: the company pays it (cash) or owes it like the fare (company).
+   * Posted once (idempotency key per job).
+   */
+  async refuse(riderId: string, reference: string, reason: RefusalReason, note: string | null) {
+    if (!REFUSAL_REASONS.includes(reason)) throw new DispatchError('invalid_status', 'Choose why you cannot carry it');
+    const n = note?.trim() || null;
+    if (n && (n.length < 3 || n.length > 300)) throw new DispatchError('invalid_status', 'Keep the note between 3 and 300 characters');
+    const job = await this.riderJob(riderId, reference, 'accepted');
+    const r = await inTx(this.pool, async (tx) => {
+      const locked = (await tx.query<JobRow>('SELECT * FROM dispatch_job WHERE id = $1 FOR UPDATE', [job.id])).rows[0]!;
+      if (locked.status !== 'accepted' || locked.rider_id !== riderId) throw new DispatchError('invalid_status');
+      const riderRef = (await tx.query<{ reference: string }>('SELECT reference FROM rider WHERE person_id = $1', [riderId])).rows[0]!.reference;
+      const calloutPriced = BigInt(
+        (await tx.query<{ callout_fee_kobo: string }>('SELECT p.callout_fee_kobo FROM dispatch_quote q JOIN dispatch_pricing p ON p.id = q.pricing_id WHERE q.id = (SELECT quote_id FROM dispatch_job WHERE id = $1)', [job.id])).rows[0]!.callout_fee_kobo,
+      );
+      const fare = BigInt(locked.fare_kobo);
+      const prohibited = reason === 'prohibited';
+      const prepaid = locked.payment_method === 'in_app' && locked.paid_entry_id !== null;
+      // Taken from the fare it can never exceed it; with no fare held, the full fee.
+      const fee = !prohibited ? 0n : prepaid && calloutPriced > fare ? fare : calloutPriced;
+      const refund = prepaid ? fare - fee : 0n;
+      const lines: LedgerLine[] = [];
+      if (prepaid) {
+        lines.push({ account: dsp.prepaid(reference), side: 'debit', amount: kobo(fare) });
+        if (fee > 0n) lines.push({ account: dsp.rider(riderRef), side: 'credit', amount: kobo(fee) });
+        if (refund > 0n) lines.push({ account: dsp.refund(reference), side: 'credit', amount: kobo(refund) });
+      } else if (fee > 0n) {
+        lines.push({ account: locked.payment_method === 'company' ? dsp.companyDeliveries : dsp.calloutExpense, side: 'debit', amount: kobo(fee) });
+        lines.push({ account: dsp.rider(riderRef), side: 'credit', amount: kobo(fee) });
+      }
+      if (lines.length) {
+        await postEntryInTx(tx, {
+          idempotencyKey: `dsp-refuse:${reference}`,
+          source: 'system',
+          actorId: riderId,
+          occurredAt: this.clock(),
+          description: `Delivery ${reference} refused at pickup (${reason}): call-out ${fee}, refund ${refund}`,
+          lines,
+        });
+      }
+      let refundReference: string | null = null;
+      if (refund > 0n) {
+        refundReference = (
+          await tx.query<{ reference: string }>(`INSERT INTO dispatch_refund (job_id, amount_kobo, status, created_at, updated_at) VALUES ($1, $2, 'pending', $3, $3) RETURNING reference`, [
+            job.id,
+            refund.toString(),
+            this.clock(),
+          ])
+        ).rows[0]!.reference;
+      }
+      await tx.query(
+        `UPDATE dispatch_job SET status = 'cancelled', cancelled_at = $2, cancel_reason = $3, refused_reason = $4, refused_note = $5, callout_fee_kobo = $6 WHERE id = $1`,
+        [job.id, this.clock(), `Rider could not carry it: ${reason.replace(/_/g, ' ')}`, reason, n, prohibited ? fee.toString() : null],
+      );
+      await this.event(tx, job.id, 'refused', riderId, null, { reason, note: n, calloutFeeKobo: fee.toString(), refundKobo: refund.toString() });
+      return { reference, status: 'cancelled', refundKobo: refund.toString(), refundReference, calloutFeeKobo: fee.toString(), customerId: locked.customer_id };
+    });
+    this.push(r.customerId, 'push_job_refused', { reference, reason });
+    const { customerId: _c, ...out } = r;
+    return this.afterCancel(out);
+  }
+
   private async riderJob(riderId: string, reference: string, expected: string) {
     const j = (
       await this.pool.query<JobRow>(
@@ -1163,6 +1393,9 @@ export class DispatchService {
               (j.fare_kobo - j.commission_kobo)::text AS "earningKobo", q.pickup_address AS "pickupAddress", q.pickup_lat AS "pickupLat",
               q.pickup_lng AS "pickupLng", q.dropoff_address AS "dropoffAddress", q.dropoff_lat AS "dropoffLat", q.dropoff_lng AS "dropoffLng",
               j.recipient_name AS "recipientName", j.package_note AS "packageNote",
+              j.parcel_size AS "parcelSize", j.parcel_category AS "parcelCategory", j.fragile,
+              EXISTS (SELECT 1 FROM dispatch_job_photo ph WHERE ph.job_id = j.id AND ph.stage = 'pickup') AS "pickupPhoto",
+              EXISTS (SELECT 1 FROM dispatch_job_photo ph WHERE ph.job_id = j.id AND ph.stage = 'dropoff') AS "dropoffPhoto",
               CASE WHEN j.status = 'picked_up' THEN j.recipient_phone END AS "recipientPhone",
               c.full_name AS "senderName", c.phone AS "senderPhone"
          FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id JOIN person c ON c.id = j.customer_id

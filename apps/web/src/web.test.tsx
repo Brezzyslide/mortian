@@ -42,6 +42,7 @@ beforeEach(() => {
   );
 });
 
+const QUOTE_EXTRA = { liabilityCapKobo: '5000000', prohibitedItems: { version: 1, items: ['Cash and cheques', 'Weapons and ammunition'] } };
 const ME = { id: 'p1', kind: 'customer', phone: '+2348061234567', fullName: 'Bola Rider' };
 const APPLICANT = {
   address: { line: '12 Ahmadu Bello Way', area: 'Mararaba', landmark: 'Motor park', lga: 'Karu', state: 'Nasarawa', yearsAtAddress: 3 },
@@ -478,7 +479,7 @@ describe('sending a parcel', () => {
     geolocate({ lat: 9.0331, lng: 7.5835 }, { lat: 9.0169, lng: 7.5671 });
     handler = (path, init) => {
       if (path === '/me') return { status: 200, body: ME };
-      if (path === '/me/dispatch/quotes') return { status: 201, body: { quoteId: 'q-1', fareKobo: '150000', distanceMeters: 4200, expiresAt: new Date(Date.now() + 600_000).toISOString(), isPlaceholderPricing: true } };
+      if (path === '/me/dispatch/quotes') return { status: 201, body: { quoteId: 'q-1', fareKobo: '150000', distanceMeters: 4200, expiresAt: new Date(Date.now() + 600_000).toISOString(), isPlaceholderPricing: true, ...QUOTE_EXTRA } };
       if (path === '/me/dispatch/jobs' && init.method === 'POST') return { status: 201, body: { ...JOB, payUrl: null } };
       if (path === '/me/dispatch/jobs/DJ-000012') return { status: 200, body: JOB };
       return undefined;
@@ -506,7 +507,17 @@ describe('sending a parcel', () => {
 
     await user.type(screen.getByLabelText("Recipient's name"), 'Ada Okafor');
     await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
-    await user.type(screen.getByLabelText(/What is it/), 'Documents');
+    await user.type(screen.getByLabelText(/What is it\?/), 'Documents');
+    expect(screen.getByRole('button', { name: 'Book for ₦1,500.00' })).toBeDisabled();
+    await user.click(screen.getByLabelText('Small: fits a backpack'));
+    await user.selectOptions(screen.getByLabelText('What type of item?'), 'documents');
+    // Above the ₦50,000 limit the sender is told and must accept the risk.
+    await user.type(screen.getByLabelText('What is it worth? (₦)'), '80,000');
+    expect(screen.getByText(/Anything above that travels at your own risk/)).toBeInTheDocument();
+    expect(screen.getByText('Weapons and ammunition')).toBeInTheDocument();
+    await user.click(screen.getByLabelText(/Nothing on this list is inside/));
+    expect(screen.getByRole('button', { name: 'Book for ₦1,500.00' })).toBeDisabled();
+    await user.click(screen.getByLabelText('I understand and want to send it'));
     await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
     expect(calls.find((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')!.body).toEqual({
       quoteId: 'q-1',
@@ -514,6 +525,7 @@ describe('sending a parcel', () => {
       recipientName: 'Ada Okafor',
       recipientPhone: '0803 555 0101',
       packageNote: 'Documents',
+      parcel: { size: 'small', category: 'documents', declaredValueKobo: '8000000', fragile: false, prohibitedListVersion: 1, prohibitedConfirmed: true, acceptOverCap: true },
     });
     expect(await screen.findByText('Delivery to Ada Okafor')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/app/deliveries/DJ-000012');
@@ -529,7 +541,7 @@ describe('sending a parcel', () => {
     handler = (path) => {
       if (path === '/me') return { status: 200, body: ME };
       if (path === '/me/dispatch/quotes')
-        return (quotes++, { status: 201, body: { quoteId: `q-${quotes}`, fareKobo: quotes === 1 ? '150000' : '160000', distanceMeters: 4200, expiresAt: new Date(Date.now() + (quotes === 1 ? -1000 : 600_000)).toISOString(), isPlaceholderPricing: false } });
+        return (quotes++, { status: 201, body: { quoteId: `q-${quotes}`, fareKobo: quotes === 1 ? '150000' : '160000', distanceMeters: 4200, expiresAt: new Date(Date.now() + (quotes === 1 ? -1000 : 600_000)).toISOString(), isPlaceholderPricing: false, ...QUOTE_EXTRA } });
       return undefined;
     };
     window.history.pushState({}, '', '/app/send');
@@ -542,6 +554,10 @@ describe('sending a parcel', () => {
     await user.click(screen.getByRole('button', { name: 'See the price' }));
     await user.type(await screen.findByLabelText("Recipient's name"), 'Ada Okafor');
     await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
+    await user.click(screen.getByLabelText('Small: fits a backpack'));
+    await user.selectOptions(screen.getByLabelText('What type of item?'), 'documents');
+    await user.type(screen.getByLabelText('What is it worth? (₦)'), '5000');
+    await user.click(screen.getByLabelText(/Nothing on this list is inside/));
     await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
     expect(await screen.findByRole('status')).toHaveTextContent('more than 10 minutes old');
     expect(screen.getByRole('button', { name: 'Book for ₦1,600.00' })).toBeInTheDocument();
@@ -597,11 +613,12 @@ it('a cancelled paid delivery shows its refund on its way, then refunded', async
 
 describe('tabs and the rider app', () => {
   const RIDER = { personId: 'p1', reference: 'RD-000004', kind: 'financed', status: 'active', online: false, financeReference: 'FA-000007', statusNote: null, fullName: 'Bola Rider', phone: ME.phone, earningsBalanceKobo: '0' };
-  const OFFER = { reference: 'DJ-000031', paymentMethod: 'cash', fareKobo: '250000', earningKobo: '200000', pickupAddress: 'Mararaba junction', dropoffAddress: 'Karu market', tripMeters: 4200, toPickupMeters: 650 };
+  const OFFER = { reference: 'DJ-000031', paymentMethod: 'cash', fareKobo: '250000', earningKobo: '200000', pickupAddress: 'Mararaba junction', dropoffAddress: 'Karu market', tripMeters: 4200, toPickupMeters: 650, parcel: { size: 'medium', category: 'food', fragile: true } };
   const CURRENT = {
     reference: 'DJ-000031', status: 'accepted', paymentMethod: 'cash', fareKobo: '250000', earningKobo: '200000',
     pickupAddress: 'Mararaba junction', pickupLat: 9.03, pickupLng: 7.6, dropoffAddress: 'Karu market', dropoffLat: 9.01, dropoffLng: 7.57,
     recipientName: 'Ada Okafor', recipientPhone: null as string | null, packageNote: 'Shoe box', senderName: 'Tunde', senderPhone: '+2348030000001',
+    parcelSize: 'medium', parcelCategory: 'food', fragile: true, pickupPhoto: false, dropoffPhoto: false,
   };
   const EARNINGS = {
     balanceKobo: '-150000', cashBlocked: false, cashDebtLimitKobo: '500000',
@@ -684,9 +701,11 @@ describe('tabs and the rider app', () => {
       if (path === '/rider/jobs/current') return { status: 200, body: { job: current } };
       if (path === '/rider/jobs/available') return { status: 200, body: { jobs: [OFFER], cashBlocked: false } };
       if (path === '/rider/jobs/DJ-000031/accept') return (current = { ...CURRENT }), { status: 200, body: {} };
+      if (path === '/rider/jobs/DJ-000031/photos?stage=pickup') return (current = { ...current!, pickupPhoto: true }), { status: 201, body: {} };
+      if (path === '/rider/jobs/DJ-000031/photos?stage=dropoff') return (current = { ...current!, dropoffPhoto: true }), { status: 201, body: {} };
       if (path === '/rider/jobs/DJ-000031/pickup') {
         if (body.code !== '123456') return { status: 409, body: { error: 'wrong_code', message: 'That code is not right' } };
-        current = { ...CURRENT, status: 'picked_up', recipientPhone: '+2348099999999' };
+        current = { ...CURRENT, pickupPhoto: true, status: 'picked_up', recipientPhone: '+2348099999999' };
         return { status: 200, body: { reference: 'DJ-000031', status: 'picked_up' } };
       }
       if (path === '/rider/jobs/DJ-000031/deliver') return (current = null), { status: 200, body: { status: 'delivered', collectCashKobo: '250000', earningKobo: '200000', flaggedFarFromDropoff: false } };
@@ -702,12 +721,19 @@ describe('tabs and the rider app', () => {
 
     expect(await screen.findByText('From Mararaba junction')).toBeInTheDocument();
     expect(screen.getByText('650 m to pickup · 4.2 km trip')).toBeInTheDocument();
+    expect(screen.getByText(/Fragile/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Accept DJ-000031' }));
 
     expect(await screen.findByRole('heading', { name: 'Go to pickup' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+2348030000001');
     expect(screen.getByRole('switch', { name: 'Online' })).toBeDisabled();
-    await user.type(screen.getByLabelText('Pickup code from the sender'), '999999');
+    // A photo of the parcel first, from the camera, with time and place.
+    expect(screen.queryByLabelText('Pickup code from the sender')).toBeNull();
+    uploads.length = 0;
+    const shot = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 7])], 'p.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+    await user.upload(screen.getByLabelText('Take a photo of the parcel'), shot);
+    await waitFor(() => expect(uploads[0]).toMatchObject({ path: '/rider/jobs/DJ-000031/photos?stage=pickup', headers: { 'x-capture-lat': '9.03', 'x-capture-lng': '7.6' } }));
+    await user.type(await screen.findByLabelText('Pickup code from the sender'), '999999');
     await user.click(screen.getByRole('button', { name: 'Confirm pickup' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That code is not right');
     await user.clear(screen.getByLabelText('Pickup code from the sender'));
@@ -718,9 +744,36 @@ describe('tabs and the rider app', () => {
     expect(await screen.findByRole('heading', { name: 'Deliver the parcel' })).toBeInTheDocument();
     expect(screen.getByText(/Collect ₦2,500.00 in cash/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+2348099999999');
-    await user.type(screen.getByLabelText('Delivery code from the recipient'), '654321');
+    await user.upload(screen.getByLabelText('Take a photo at drop-off'), shot);
+    await user.type(await screen.findByLabelText('Delivery code from the recipient'), '654321');
     await user.click(screen.getByRole('button', { name: 'Confirm delivery' }));
     expect(await screen.findByText('Delivered. You earned ₦2,000.00.')).toBeInTheDocument();
+  });
+
+  it("a rider who cannot carry the parcel cancels with a reason before pickup", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    geolocate();
+    let current: typeof CURRENT | null = { ...CURRENT };
+    handler = (path) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/rider') return { status: 200, body: { ...RIDER, online: true } };
+      if (path === '/me/dispatch') return { status: 200, body: { live: true } };
+      if (path === '/me/dispatch/jobs') return { status: 200, body: { jobs: [] } };
+      if (path === '/rider/jobs/current') return { status: 200, body: { job: current } };
+      if (path === '/rider/jobs/available') return { status: 200, body: { jobs: [], cashBlocked: false } };
+      if (path === '/rider/jobs/DJ-000031/refuse') return (current = null), { status: 200, body: { status: 'cancelled', calloutFeeKobo: '50000', refundKobo: '200000' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/trips');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: "Can't carry this" }));
+    expect(screen.getByRole('button', { name: 'Cancel this job' })).toBeDisabled();
+    await user.click(screen.getByLabelText('Something prohibited is inside'));
+    await user.type(screen.getByLabelText('Note (optional)'), 'Bottles of gin');
+    await user.click(screen.getByRole('button', { name: 'Cancel this job' }));
+    await waitFor(() => expect(calls.find((c) => c.path === '/rider/jobs/DJ-000031/refuse')?.body).toEqual({ reason: 'prohibited', note: 'Bottles of gin' }));
+    expect(await screen.findByText(/call-out fee of ₦500.00/)).toBeInTheDocument();
   });
 
   it('without location the rider stays offline and is told why', async () => {

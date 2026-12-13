@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
+import { MemoryDocumentStore, SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { accountBalance, bookNet } from '@project/ledger';
 import { DispatchService, dsp, fareFor, PLACEHOLDER_PRICING, QUOTE_TTL_MS } from './service.js';
@@ -15,6 +15,13 @@ let svc: DispatchService;
 const checkout = new SandboxCheckout('dispatch-test-secret');
 let staff: string;
 let n = 0;
+const photos = new MemoryDocumentStore();
+/** What every booking now says about the parcel (list version 1 is the one the migration ships). */
+const COMPANY_PARCEL = { size: 'large', category: 'electronics', fragile: true, prohibitedListVersion: 1, prohibitedConfirmed: true };
+export const PARCEL = { size: 'small', category: 'documents', declaredValueKobo: '2000000', fragile: false, prohibitedListVersion: 1, prohibitedConfirmed: true };
+const JPEG = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(8)]);
+/** The camera photo the rider takes before pickup and at drop-off. */
+const photo = (riderId: string, reference: string, stage: 'pickup' | 'dropoff') => svc.addPhoto(riderId, reference, stage, JPEG(), { at: now, lat: 9.03, lng: 7.58 });
 
 // Mararaba (pickup) to Karu (drop-off), about 3 km apart; riders wait near the pickup.
 const MARARABA = { lat: 9.0333, lng: 7.5833, address: 'Mararaba main market' };
@@ -31,7 +38,7 @@ afterAll(async () => db?.drop());
 beforeEach(async () => {
   now = new Date('2026-12-01T09:00:00Z');
   messaging = new SandboxMessaging();
-  svc = new DispatchService(db.pool, new SandboxRoutes(), checkout, messaging, { codePepper: randomBytes(32) }, clock);
+  svc = new DispatchService(db.pool, new SandboxRoutes(), checkout, messaging, { codePepper: randomBytes(32), photos }, clock);
   await svc.setPricing(PLACEHOLDER_PRICING, null, true);
 });
 
@@ -51,8 +58,8 @@ async function activeRider(name = 'Rider') {
 
 async function booked(paymentMethod: 'cash' | 'in_app' = 'cash') {
   const customer = await person('Sender');
-  const q = await svc.quote(customer, MARARABA, KARU);
-  const job = await svc.book(customer, { quoteId: q.quoteId, paymentMethod, recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101' });
+  const q = await svc.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
+  const job = await svc.book(customer, { quoteId: q.quoteId, paymentMethod, recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', parcel: { ...PARCEL, prohibitedListVersion: q.prohibitedItems.version } });
   return { customer, job, quote: q };
 }
 
@@ -70,24 +77,24 @@ describe('pricing', () => {
 
   it('a quote expires after 10 minutes, belongs to one customer, and books once', async () => {
     const customer = await person('Sender');
-    const q = await svc.quote(customer, MARARABA, KARU);
+    const q = await svc.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
     expect(q.isPlaceholderPricing).toBe(true);
     const other = await person('Other');
-    await expect(svc.book(other, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101' })).rejects.toMatchObject({ code: 'not_found' });
-    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '+447700900000' })).rejects.toMatchObject({ code: 'invalid_phone' });
-    await svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101' });
-    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101' })).rejects.toMatchObject({ code: 'quote_used' });
+    await expect(svc.book(other, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '+447700900000', parcel: PARCEL })).rejects.toMatchObject({ code: 'invalid_phone' });
+    await svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL });
+    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL })).rejects.toMatchObject({ code: 'quote_used' });
 
-    const q2 = await svc.quote(customer, MARARABA, KARU);
+    const q2 = await svc.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
     now = new Date(now.getTime() + QUOTE_TTL_MS + 1000);
-    await expect(svc.book(customer, { quoteId: q2.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101' })).rejects.toMatchObject({ code: 'quote_expired' });
+    await expect(svc.book(customer, { quoteId: q2.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL })).rejects.toMatchObject({ code: 'quote_expired' });
   });
 
   it('a price change does not change a quote already given', async () => {
     const customer = await person('Sender');
-    const before = await svc.quote(customer, MARARABA, KARU);
+    const before = await svc.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
     await svc.setPricing({ ...PLACEHOLDER_PRICING, perKmKobo: 50_000n }, staff);
-    const job = await svc.book(customer, { quoteId: before.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101' });
+    const job = await svc.book(customer, { quoteId: before.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL });
     expect(job.fareKobo).toBe(before.fareKobo);
   });
 });
@@ -139,6 +146,7 @@ describe('a cash delivery', () => {
     const view = await svc.customerView(customer, job.reference);
     expect(view.rider!.phone).toMatch(/^\+234/);
 
+    await photo(rider, job.reference, 'pickup');
     await expect(svc.pickup(rider, job.reference, '000000', MARARABA)).rejects.toMatchObject({ code: 'code_invalid' });
     await expect(svc.deliver(rider, job.reference, view.deliveryCode!, KARU)).rejects.toMatchObject({ code: 'invalid_status' });
     await svc.pickup(rider, job.reference, view.pickupCode!, MARARABA);
@@ -146,6 +154,7 @@ describe('a cash delivery', () => {
     expect(sms).toMatchObject({ to: '+2348035550101', vars: { reference: job.reference, code: view.deliveryCode } });
     await expect(svc.cancelByCustomer(customer, job.reference, 'changed my mind')).rejects.toMatchObject({ code: 'invalid_status' });
 
+    await photo(rider, job.reference, 'dropoff');
     const done = await svc.deliver(rider, job.reference, view.deliveryCode!, KARU);
     expect(done).toMatchObject({ status: 'delivered', collectCashKobo: job.fareKobo, flaggedFarFromDropoff: false });
     const riderRef = (await svc.rider(rider)).reference;
@@ -157,7 +166,7 @@ describe('a cash delivery', () => {
     const after = await svc.customerView(customer, job.reference);
     expect(after).toMatchObject({ status: 'delivered', pickupCode: null, deliveryCode: null });
     expect(after.rider!.phone).toBeNull();
-    expect((await svc.jobEvents(job.reference)).map((e: { kind: string }) => e.kind)).toEqual(['booked', 'accepted', 'picked_up', 'delivered']);
+    expect((await svc.jobEvents(job.reference)).map((e: { kind: string }) => e.kind)).toEqual(['booked', 'accepted', 'photo_pickup', 'picked_up', 'photo_dropoff', 'delivered']);
   });
 
   it('a rider owing more than the limit gets no cash jobs until it is recovered', async () => {
@@ -187,14 +196,15 @@ describe('a cash delivery', () => {
 
   it('codes lock after 5 wrong tries; a rider cannot take their own job or two at once', async () => {
     const rider = await activeRider();
-    const own = await svc.quote(rider, MARARABA, KARU);
-    const ownJob = await svc.book(rider, { quoteId: own.quoteId, paymentMethod: 'cash', recipientName: 'Me', recipientPhone: '08035550101' });
+    const own = await svc.quote(rider, MARARABA, KARU, COMPANY_PARCEL);
+    const ownJob = await svc.book(rider, { quoteId: own.quoteId, paymentMethod: 'cash', recipientName: 'Me', recipientPhone: '08035550101', parcel: PARCEL });
     await expect(svc.accept(rider, ownJob.reference)).rejects.toMatchObject({ code: 'own_job' });
 
     const { customer, job } = await booked('cash');
     await svc.accept(rider, job.reference);
     const second = await booked('cash');
     await expect(svc.accept(rider, second.job.reference)).rejects.toMatchObject({ code: 'rider_busy' });
+    await photo(rider, job.reference, 'pickup');
     for (let i = 0; i < 4; i++) await expect(svc.pickup(rider, job.reference, '111111', MARARABA)).rejects.toMatchObject({ code: 'code_invalid' });
     await expect(svc.pickup(rider, job.reference, '111111', MARARABA)).rejects.toMatchObject({ code: 'code_locked' });
     const right = (await svc.customerView(customer, job.reference)).pickupCode!;
@@ -207,7 +217,9 @@ describe('a cash delivery', () => {
     const rider = await activeRider();
     await svc.accept(rider, job.reference);
     const v = await svc.customerView(customer, job.reference);
+    await photo(rider, job.reference, 'pickup');
     await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+    await photo(rider, job.reference, 'dropoff');
     expect((await svc.deliver(rider, job.reference, v.deliveryCode!, MARARABA)).flaggedFarFromDropoff).toBe(true);
     expect((await svc.jobs('delivered')).find((j: { reference: string }) => j.reference === job.reference)).toMatchObject({ flagged: true });
   });
@@ -232,7 +244,9 @@ describe('an in-app paid delivery', () => {
 
     await svc.accept(rider, job.reference);
     const v = await svc.customerView(customer, job.reference);
+    await photo(rider, job.reference, 'pickup');
     await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+    await photo(rider, job.reference, 'dropoff');
     await svc.deliver(rider, job.reference, v.deliveryCode!, KARU);
     const fare = BigInt(job.fareKobo);
     const ref = (await svc.rider(rider)).reference;
@@ -361,7 +375,7 @@ describe('recovering commission owed from cash jobs', () => {
         },
       },
       messaging,
-      { codePepper: randomBytes(32) },
+      { codePepper: randomBytes(32), photos },
       clock,
     );
     const { rider } = await owing(150_000n);
@@ -496,7 +510,9 @@ describe('rider earnings totals', () => {
     const rider = await activeRider();
     await svc.accept(rider, job.reference);
     const v = await svc.customerView(customer, job.reference);
+    await photo(rider, job.reference, 'pickup');
     await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+    await photo(rider, job.reference, 'dropoff');
     await svc.deliver(rider, job.reference, v.deliveryCode!, KARU);
     return { rider, job };
   }
@@ -646,14 +662,19 @@ describe('buy and deliver: deliveries the company books', () => {
   async function account(product = 'purchase_and_deliver', status = 'active') {
     const customer = await person('Buyer');
     const fa = (await db.pool.query(`INSERT INTO finance_account (person_id, product_code, status) VALUES ($1, $2, $3) RETURNING id, reference`, [customer, product, status])).rows[0];
+    // The item bought for them: its cost is the delivery's declared value.
+    await db.pool.query(
+      `INSERT INTO asset (kind, make, model, id_kind, identifier, cost_kobo, status, location, finance_account_id, created_by) VALUES ('other', 'Hisense', 'Fridge', 'serial', $1, 18000000, 'assigned', 'Wuse shop', $2, $3)`,
+      [`SN${String(++n).padStart(8, '0')}`, fa.id, staff],
+    );
     return { customer, ref: fa.reference as string, id: fa.id as string };
   }
 
   it('staff book it; the customer is the recipient and cannot cancel; staff give the pickup code; the company pays the fare', async () => {
     const { customer, ref } = await account();
-    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU, COMPANY_PARCEL);
     expect(d).toMatchObject({ status: 'searching', pickupCode: expect.stringMatching(/^\d{6}$/) });
-    await expect(svc.bookCompanyDelivery(staff, ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'already_booked' });
+    await expect(svc.bookCompanyDelivery(staff, ref, MARARABA, KARU, COMPANY_PARCEL)).rejects.toMatchObject({ code: 'already_booked' });
 
     // the customer sees it among their parcels: delivery code yes, pickup code no
     const mine = await svc.customerView(customer, d.reference);
@@ -664,7 +685,9 @@ describe('buy and deliver: deliveries the company books', () => {
     const rider = await activeRider();
     await svc.accept(rider, d.reference);
     const staffView = await svc.companyDeliveryFor(ref);
+    await photo(rider, d.reference, 'pickup');
     await svc.pickup(rider, d.reference, staffView!.pickupCode!, MARARABA);
+    await photo(rider, d.reference, 'dropoff');
     const done = await svc.deliver(rider, d.reference, mine.deliveryCode!, KARU);
     expect(done.collectCashKobo).toBe('0');
 
@@ -678,17 +701,17 @@ describe('buy and deliver: deliveries the company books', () => {
 
   it('only for buy-and-deliver accounts that have started', async () => {
     const bike = await account('motorcycle_ride_to_own');
-    await expect(svc.bookCompanyDelivery(staff, bike.ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'not_buy_and_deliver' });
+    await expect(svc.bookCompanyDelivery(staff, bike.ref, MARARABA, KARU, COMPANY_PARCEL)).rejects.toMatchObject({ code: 'not_buy_and_deliver' });
     const early = await account('purchase_and_deliver', 'contracted');
-    await expect(svc.bookCompanyDelivery(staff, early.ref, MARARABA, KARU)).rejects.toMatchObject({ code: 'invalid_status' });
-    await expect(svc.bookCompanyDelivery(staff, 'FA-999999', MARARABA, KARU)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(svc.bookCompanyDelivery(staff, early.ref, MARARABA, KARU, COMPANY_PARCEL)).rejects.toMatchObject({ code: 'invalid_status' });
+    await expect(svc.bookCompanyDelivery(staff, 'FA-999999', MARARABA, KARU, COMPANY_PARCEL)).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('staff can cancel it and book again; nothing is posted for a cancelled company job', async () => {
     const { ref } = await account();
-    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    const d = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU, COMPANY_PARCEL);
     await svc.cancelByStaff(d.reference, staff, 'supplier out of stock');
-    const again = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU);
+    const again = await svc.bookCompanyDelivery(staff, ref, MARARABA, KARU, COMPANY_PARCEL);
     expect(again.reference).not.toBe(d.reference);
     expect((await svc.companyDeliveryFor(ref))!.reference).toBe(again.reference);
   });
@@ -712,7 +735,9 @@ describe('push notifications', () => {
 
     await svc.accept(near, job.reference);
     const v = await svc.customerView(customer, job.reference);
+    await photo(near, job.reference, 'pickup');
     await svc.pickup(near, job.reference, v.pickupCode!, MARARABA);
+    await photo(near, job.reference, 'dropoff');
     await svc.deliver(near, job.reference, v.deliveryCode!, KARU);
     await settle();
     expect(pushesTo(customer)).toEqual(['push_job_accepted', 'push_job_picked_up', 'push_job_delivered']);
@@ -721,8 +746,12 @@ describe('push notifications', () => {
   it('a delivery staff book for a buy-and-deliver customer reaches nearby riders at once', async () => {
     const near = await activeRider('Near company');
     const buyer = await person('Buyer pushed');
-    const fa = (await db.pool.query(`INSERT INTO finance_account (person_id, product_code, status) VALUES ($1, 'purchase_and_deliver', 'active') RETURNING reference`, [buyer])).rows[0];
-    const d = await svc.bookCompanyDelivery(staff, fa.reference, MARARABA, KARU);
+    const fa = (await db.pool.query(`INSERT INTO finance_account (person_id, product_code, status) VALUES ($1, 'purchase_and_deliver', 'active') RETURNING id, reference`, [buyer])).rows[0];
+    await db.pool.query(
+      `INSERT INTO asset (kind, make, model, id_kind, identifier, cost_kobo, status, location, finance_account_id, created_by) VALUES ('other', 'Hisense', 'Fridge', 'serial', $1, 18000000, 'assigned', 'Wuse shop', $2, $3)`,
+      [`SN${String(++n).padStart(8, '0')}`, fa.id, staff],
+    );
+    const d = await svc.bookCompanyDelivery(staff, fa.reference, MARARABA, KARU, COMPANY_PARCEL);
     await settle();
     const alert = messaging.sent.find((m) => m.to === near && m.templateId === 'push_job_nearby' && m.vars['reference'] === d.reference);
     expect(alert?.vars).toMatchObject({ pickup: MARARABA.address, earning: expect.stringMatching(/^₦/) });
@@ -731,11 +760,150 @@ describe('push notifications', () => {
 
   it('a failing push never fails the work', async () => {
     const broken = { info: messaging.info, sent: [], send: async (channel: string) => { if (channel === 'push') throw new Error('push service down'); return { id: 'x' }; } };
-    const s2 = new DispatchService(db.pool, new SandboxRoutes(), checkout, broken as never, { codePepper: randomBytes(32) }, clock);
+    const s2 = new DispatchService(db.pool, new SandboxRoutes(), checkout, broken as never, { codePepper: randomBytes(32), photos }, clock);
     const rider = await activeRider();
     const customer = await person('Sender');
-    const q = await s2.quote(customer, MARARABA, KARU);
-    const job = await s2.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '0803 555 0101' });
+    const q = await s2.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
+    const job = await s2.book(customer, { quoteId: q.quoteId, paymentMethod: 'cash', recipientName: 'Ada', recipientPhone: '0803 555 0101', parcel: PARCEL });
     await expect(s2.accept(rider, job.reference)).resolves.toMatchObject({ status: 'accepted' });
+  });
+});
+
+
+describe('what is being sent (Plan 4)', () => {
+  const book = (customer: string, quoteId: string, parcel: unknown, paymentMethod: 'cash' | 'in_app' = 'cash') =>
+    svc.book(customer, { quoteId, paymentMethod, recipientName: 'Ada Recipient', recipientPhone: '08035550101', parcel: parcel as never });
+
+  it('a booking without size, value or the prohibited-items tick is refused; the confirmed list version is stored', async () => {
+    const customer = await person('Sender P4');
+    const q = await svc.quote(customer, MARARABA, KARU);
+    expect(q.prohibitedItems.version).toBe(1);
+    expect(q.prohibitedItems.items).toContain('Cash and cheques');
+    expect(q.liabilityCapKobo).toBe('5000000');
+    await expect(book(customer, q.quoteId, undefined)).rejects.toMatchObject({ code: 'invalid_parcel' });
+    await expect(book(customer, q.quoteId, { ...PARCEL, size: 'huge' })).rejects.toMatchObject({ code: 'invalid_parcel', message: /size/ });
+    await expect(book(customer, q.quoteId, { ...PARCEL, declaredValueKobo: undefined })).rejects.toMatchObject({ code: 'invalid_parcel', message: /value/ });
+    await expect(book(customer, q.quoteId, { ...PARCEL, declaredValueKobo: 20000 })).rejects.toMatchObject({ code: 'invalid_parcel' });
+    await expect(book(customer, q.quoteId, { ...PARCEL, prohibitedConfirmed: false })).rejects.toMatchObject({ code: 'prohibited_not_confirmed' });
+    const job = await book(customer, q.quoteId, { ...PARCEL, size: 'medium', category: 'food', fragile: true });
+    expect(job.parcel).toMatchObject({ size: 'medium', category: 'food', fragile: true, prohibitedListVersion: 1, declaredValueKobo: '2000000', liabilityCapKobo: '5000000' });
+
+    // Staff publish a new list: a sender who confirmed the old one must read it again.
+    await db.pool.query(`INSERT INTO prohibited_item_list (items, created_by) VALUES ('["Cash and cheques", "Fireworks"]', $1)`, [staff]);
+    const q2 = await svc.quote(customer, MARARABA, KARU);
+    await expect(book(customer, q2.quoteId, PARCEL)).rejects.toMatchObject({ code: 'prohibited_list_changed' });
+    const j2 = await book(customer, q2.quoteId, { ...PARCEL, prohibitedListVersion: q2.prohibitedItems.version });
+    expect(j2.parcel!.prohibitedListVersion).toBe(q2.prohibitedItems.version);
+    await expect(db.pool.query(`UPDATE prohibited_item_list SET items = '["x"]' WHERE version = 1`)).rejects.toThrow();
+  });
+
+  it('above the liability cap the sender is told and must accept the risk; the cap quoted is the one kept', async () => {
+    const customer = await person('Valuable sender');
+    const list = (await db.pool.query('SELECT max(version)::int AS v FROM prohibited_item_list')).rows[0].v;
+    const q = await svc.quote(customer, MARARABA, KARU);
+    // A pricing change after the quote does not move this booking's cap.
+    await svc.setPricing({ ...PLACEHOLDER_PRICING, liabilityCapKobo: 100_000_000n }, staff);
+    const parcel = { ...PARCEL, prohibitedListVersion: list, declaredValueKobo: '9000000' };
+    await expect(book(customer, q.quoteId, parcel)).rejects.toMatchObject({ code: 'over_liability_cap', capKobo: '5000000' });
+    const job = await book(customer, q.quoteId, { ...parcel, acceptOverCap: true });
+    expect(job.parcel).toMatchObject({ liabilityCapKobo: '5000000', overCapAccepted: true });
+    await expect(db.pool.query(`UPDATE dispatch_job SET over_cap_accepted = false WHERE reference = $1`, [job.reference])).rejects.toThrow(/dispatch_job_over_cap/);
+  });
+
+  it('a Large parcel is never offered to, or taken by, a rider without a delivery box', async () => {
+    const boxless = await activeRider('No box');
+    await db.pool.query('UPDATE rider_vehicle SET has_box = false WHERE person_id = $1 AND retired_at IS NULL', [boxless]);
+    const boxed = await activeRider('Has box');
+    const customer = await person('Large sender');
+    const list = (await db.pool.query('SELECT max(version)::int AS v FROM prohibited_item_list')).rows[0].v;
+    const q = await svc.quote(customer, MARARABA, KARU);
+    const job = await book(customer, q.quoteId, { ...PARCEL, size: 'large', prohibitedListVersion: list });
+    expect((await svc.availableJobs(boxless)).jobs.map((j) => j.reference)).not.toContain(job.reference);
+    const offer = (await svc.availableJobs(boxed)).jobs.find((j) => j.reference === job.reference);
+    expect(offer?.parcel).toEqual({ size: 'large', category: 'documents', fragile: false });
+    await expect(svc.accept(boxless, job.reference)).rejects.toMatchObject({ code: 'needs_box' });
+    await svc.accept(boxed, job.reference);
+    await svc.cancelByStaff(job.reference, staff, 'test over');
+  });
+
+  it('pickup and drop-off need a camera photo; a gallery photo is refused', async () => {
+    const rider = await activeRider('Photographer');
+    const { job } = await booked();
+    await svc.accept(rider, job.reference);
+    const v = await svc.customerView((await db.pool.query('SELECT customer_id FROM dispatch_job WHERE reference = $1', [job.reference])).rows[0].customer_id, job.reference);
+    await expect(svc.pickup(rider, job.reference, v.pickupCode!, MARARABA)).rejects.toMatchObject({ code: 'photo_required' });
+    await expect(svc.addPhoto(rider, job.reference, 'pickup', JPEG(), { at: new Date(now.getTime() - 3_600_000), lat: 9.03, lng: 7.58 })).rejects.toMatchObject({ code: 'photo_required' });
+    await expect(svc.addPhoto(rider, job.reference, 'pickup', JPEG(), { at: now, lat: NaN, lng: NaN })).rejects.toMatchObject({ code: 'photo_required' });
+    await expect(svc.addPhoto(rider, job.reference, 'pickup', Buffer.from('not an image'), { at: now, lat: 9.03, lng: 7.58 })).rejects.toMatchObject({ code: 'invalid_photo' });
+    await expect(svc.addPhoto(rider, job.reference, 'dropoff', JPEG(), { at: now, lat: 9.03, lng: 7.58 })).rejects.toMatchObject({ code: 'invalid_status' });
+    await photo(rider, job.reference, 'pickup');
+    await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+    await expect(svc.deliver(rider, job.reference, v.deliveryCode!, KARU)).rejects.toMatchObject({ code: 'photo_required' });
+    await photo(rider, job.reference, 'dropoff');
+    await svc.deliver(rider, job.reference, v.deliveryCode!, KARU);
+    const kept = await svc.jobPhotos(job.reference);
+    expect(kept.map((p) => p.stage).sort()).toEqual(['dropoff', 'pickup']);
+    expect((await svc.jobPhotoFile(job.reference, kept[0]!.id)).contentType).toBe('image/jpeg');
+  });
+
+  describe("refusing at pickup (Can't carry this)", () => {
+    async function acceptedPaid() {
+      const rider = await activeRider('Refuser');
+      const { job, customer } = await booked('in_app');
+      await pay(job.reference, job.fareKobo);
+      await svc.accept(rider, job.reference);
+      const riderRef = (await db.pool.query('SELECT reference FROM rider WHERE person_id = $1', [rider])).rows[0].reference;
+      return { rider, job, customer, riderRef };
+    }
+
+    it('a prohibited item pays the rider the call-out fee and refunds the rest, balanced and posted once', async () => {
+      const { rider, job, riderRef } = await acceptedPaid();
+      const before = await accountBalance(db.pool, dsp.rider(riderRef));
+      const r = await svc.refuse(rider, job.reference, 'prohibited', 'Bottles of alcohol');
+      const fare = BigInt(job.fareKobo);
+      expect(r).toMatchObject({ status: 'cancelled', calloutFeeKobo: '50000', refundKobo: (fare - 50_000n).toString() });
+      expect((await accountBalance(db.pool, dsp.rider(riderRef))) - before).toBe(-50_000n); // credit to the rider
+      expect(await accountBalance(db.pool, dsp.prepaid(job.reference))).toBe(0n);
+      expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+      const refund = (await db.pool.query('SELECT amount_kobo FROM dispatch_refund WHERE job_id = (SELECT id FROM dispatch_job WHERE reference = $1)', [job.reference])).rows[0];
+      expect(BigInt(refund.amount_kobo)).toBe(fare - 50_000n);
+      // A second tap does nothing more.
+      await expect(svc.refuse(rider, job.reference, 'prohibited', null)).rejects.toMatchObject({ code: 'invalid_status' });
+      expect((await db.pool.query(`SELECT count(*)::int AS n FROM ledger_entry WHERE idempotency_key = $1`, [`dsp-refuse:${job.reference}`])).rows[0].n).toBe(1);
+      const v = (await db.pool.query('SELECT refused_reason, refused_note, callout_fee_kobo FROM dispatch_job WHERE reference = $1', [job.reference])).rows[0];
+      expect(v).toEqual({ refused_reason: 'prohibited', refused_note: 'Bottles of alcohol', callout_fee_kobo: '50000' });
+    });
+
+    it('too big or not as described refunds the customer in full and pays no call-out', async () => {
+      const { rider, job, riderRef } = await acceptedPaid();
+      const before = await accountBalance(db.pool, dsp.rider(riderRef));
+      const r = await svc.refuse(rider, job.reference, 'too_big', null);
+      expect(r).toMatchObject({ calloutFeeKobo: '0', refundKobo: job.fareKobo });
+      expect(await accountBalance(db.pool, dsp.rider(riderRef))).toBe(before);
+      expect(await bookNet(db.pool, 'dispatch')).toBe(0n);
+    });
+
+    it('a cash job refused as prohibited: the company pays the call-out (no fare was taken)', async () => {
+      const rider = await activeRider('Cash refuser');
+      const { job } = await booked('cash');
+      await svc.accept(rider, job.reference);
+      const riderRef = (await db.pool.query('SELECT reference FROM rider WHERE person_id = $1', [rider])).rows[0].reference;
+      const expense = await accountBalance(db.pool, dsp.calloutExpense);
+      const r = await svc.refuse(rider, job.reference, 'prohibited', null);
+      expect(r).toMatchObject({ calloutFeeKobo: '50000', refundKobo: '0', refundReference: null });
+      expect((await accountBalance(db.pool, dsp.calloutExpense)) - expense).toBe(50_000n);
+      expect(await accountBalance(db.pool, dsp.rider(riderRef))).toBe(-50_000n);
+    });
+
+    it('only the assigned rider, only before pickup', async () => {
+      const { rider, job } = await acceptedPaid();
+      const other = await activeRider('Not assigned');
+      await expect(svc.refuse(other, job.reference, 'too_big', null)).rejects.toMatchObject({ code: 'not_found' });
+      await expect(svc.refuse(rider, job.reference, 'because' as never, null)).rejects.toMatchObject({ code: 'invalid_status' });
+      const v = await svc.customerView((await db.pool.query('SELECT customer_id FROM dispatch_job WHERE reference = $1', [job.reference])).rows[0].customer_id, job.reference);
+      await photo(rider, job.reference, 'pickup');
+      await svc.pickup(rider, job.reference, v.pickupCode!, MARARABA);
+      await expect(svc.refuse(rider, job.reference, 'too_big', null)).rejects.toMatchObject({ code: 'invalid_status' });
+    });
   });
 });

@@ -34,6 +34,11 @@ export function CompanyDeliveryPanel({ reference, status }: { reference: string;
   const { can } = useAuth();
   const d = useLoad(() => api<{ delivery: Delivery | null }>(`/admin/lending/accounts/${reference}/delivery`), [reference]);
   const [pickup, setPickup] = useState(EMPTY);
+  const [size, setSize] = useState('');
+  const [category, setCategory] = useState('');
+  const [fragile, setFragile] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const list = useLoad(() => api<{ version: number; items: string[] }>('/dispatch/prohibited-items'), []);
   const [dropoff, setDropoff] = useState(EMPTY);
   const action = useAction();
   const delivery = d.data?.delivery ?? null;
@@ -91,7 +96,11 @@ export function CompanyDeliveryPanel({ reference, status }: { reference: string;
             e.preventDefault();
             const ok = await action.run(() =>
               api(`/admin/lending/accounts/${reference}/delivery`, {
-                body: { pickup: { address: pickup.address, ...parseCoords(pickup.coords) }, dropoff: { address: dropoff.address, ...parseCoords(dropoff.coords) } },
+                body: {
+                  pickup: { address: pickup.address, ...parseCoords(pickup.coords) },
+                  dropoff: { address: dropoff.address, ...parseCoords(dropoff.coords) },
+                  parcel: { size, category, fragile, prohibitedListVersion: list.data?.version, prohibitedConfirmed: confirmed },
+                },
               }),
             );
             if (ok) d.reload();
@@ -118,7 +127,37 @@ export function CompanyDeliveryPanel({ reference, status }: { reference: string;
               <input value={dropoff.coords} onChange={(e) => setDropoff({ ...dropoff, coords: e.target.value })} placeholder="9.0167, 7.5667" required />
             </label>
           </div>
-          <button disabled={action.busy}>Book the delivery</button>
+          <div className="row">
+            <label>
+              Size
+              <select value={size} onChange={(e) => setSize(e.target.value)} required>
+                <option value="">Choose…</option>
+                <option value="small">Small: fits a backpack</option>
+                <option value="medium">Medium: fits a delivery box</option>
+                <option value="large">Large: needs to be tied on</option>
+              </select>
+            </label>
+            <label>
+              Type of item
+              <select value={category} onChange={(e) => setCategory(e.target.value)} required>
+                <option value="">Choose…</option>
+                {['documents', 'food', 'clothing', 'electronics', 'other'].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={fragile} onChange={(e) => setFragile(e.target.checked)} /> Fragile
+            </label>
+          </div>
+          <p className="muted">The declared value is what the item cost us (its asset record).</p>
+          <label className="check">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} required /> Nothing on the prohibited list (v{list.data?.version}) is in it:{' '}
+            {list.data?.items?.join(', ')}
+          </label>
+          <button disabled={action.busy || !confirmed}>Book the delivery</button>
         </form>
       )}
     </div>
