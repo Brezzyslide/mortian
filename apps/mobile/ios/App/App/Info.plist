@@ -24,6 +24,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Take photos of your ID, your bike and parcels at pickup and drop-off.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo of a document, such as a quote or a utility bill, to upload.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Riders share their location to go online and to confirm pickups and deliveries.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

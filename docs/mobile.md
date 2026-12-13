@@ -9,6 +9,7 @@
 | Pages | The web app, built into the app (`www/`), served from `https://localhost` (Android) or `capacitor://localhost` (iOS). Same screens as the browser. |
 | API | Called at `MOBILE_API_ORIGIN` (built in). The API allows those two origins (`NATIVE_APP_ORIGINS`), no cookies or credentials. |
 | Rider location | `@capacitor-community/background-geolocation`. While the rider is **online** it reports every 20 s at most (and only after 30 m of movement), with the screen locked, through native HTTP. Android shows a notification the whole time ("you are online"); iOS shows the blue location indicator. Going offline or signing out stops it. In the browser the page still reports every 30 s while open. |
+| Camera | The web page's camera step (`<input type="file" capture>`) for ID, bike and parcel photos. iOS needs `NSCameraUsageDescription` (and `NSPhotoLibraryUsageDescription` for document uploads) in `Info.plist`, or the app crashes on "Take Photo". Android opens the camera through Capacitor's file chooser without declaring the camera permission. **The pages are built into the app**, so any change to these screens reaches phones only in a new app build. |
 | Notifications permission | `@capacitor/local-notifications`, only to ask for Android 13+'s notification permission so the "you are online" notification is visible. |
 | Backups | Off on Android (`allowBackup="false"`, no cloud backup or device transfer), so the sign-in token never moves to another phone. |
 
