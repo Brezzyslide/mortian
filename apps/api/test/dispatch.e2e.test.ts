@@ -70,6 +70,18 @@ afterAll(async () => {
 
 
 const MARARABA = { lat: 9.0333, lng: 7.5833, address: 'Mararaba main market' };
+const PARCEL = { size: 'small', category: 'documents', declaredValueKobo: '2000000', fragile: false, prohibitedListVersion: 1, prohibitedConfirmed: true };
+/** The rider's camera photo of the parcel, as the app sends it. */
+const photo = (ref: string, stage: 'pickup' | 'dropoff') =>
+  http
+    .post(`/v1/rider/jobs/${ref}/photos?stage=${stage}`)
+    .set(bearer('rider'))
+    .set('content-type', 'image/jpeg')
+    .set('x-capture-at', new Date().toISOString())
+    .set('x-capture-lat', '9.034')
+    .set('x-capture-lng', '7.584')
+    .send(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`${ref}-${stage}`)]))
+    .expect(201);
 const KARU = { lat: 9.0167, lng: 7.5667, address: 'Karu site, plot 12' };
 const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('licence photo')]);
 
@@ -108,11 +120,21 @@ describe('dispatch over HTTP', () => {
   it('a customer books and pays in the app; the signed payment webhook releases the job', async () => {
     const q = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
     await http.post('/v1/me/dispatch/quotes').set(bearer('uw')).send({ pickup: MARARABA, dropoff: KARU }).expect(403);
-    const b = await http
+    await http
       .post('/v1/me/dispatch/jobs')
       .set(bearer('sender'))
       .send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', packageNote: 'Documents in an envelope' })
+      .expect(422);
+    expect(q.body).toMatchObject({ liabilityCapKobo: '5000000', prohibitedItems: { version: 1, items: expect.arrayContaining(['Alcohol']) } });
+    expect((await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', parcel: { ...PARCEL, prohibitedConfirmed: false } }).expect(422)).body.error).toBe('prohibited_not_confirmed');
+    const over = await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', parcel: { ...PARCEL, declaredValueKobo: '6000000' } }).expect(422);
+    expect(over.body).toMatchObject({ error: 'over_liability_cap', liabilityCapKobo: '5000000' });
+    const b = await http
+      .post('/v1/me/dispatch/jobs')
+      .set(bearer('sender'))
+      .send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', packageNote: 'Documents in an envelope', parcel: PARCEL })
       .expect(201);
+    expect(b.body.parcel).toMatchObject({ size: 'small', category: 'documents', prohibitedListVersion: 1 });
     ref = b.body.reference;
     expect(b.body).toMatchObject({ status: 'awaiting_payment', fareKobo: q.body.fareKobo, payUrl: expect.stringContaining(ref) });
     expect((await http.get('/v1/me/dispatch').set(bearer('sender')).expect(200)).body).toEqual({ live: true });
@@ -195,17 +217,20 @@ describe('dispatch over HTTP', () => {
     await http.post('/v1/rider/online').set(bearer('rider')).send({ online: true, lat: 9.035, lng: 7.585 }).expect(204);
     const avail = await http.get('/v1/rider/jobs/available').set(bearer('rider')).expect(200);
     const seen = avail.body.jobs.find((j: { reference: string }) => j.reference === ref);
-    expect(seen).toMatchObject({ paymentMethod: 'in_app', pickupAddress: MARARABA.address });
+    expect(seen).toMatchObject({ paymentMethod: 'in_app', pickupAddress: MARARABA.address, parcel: { size: 'small', category: 'documents', fragile: false } });
     expect(seen).not.toHaveProperty('recipientPhone');
 
     await http.post(`/v1/rider/jobs/${ref}/accept`).set(bearer('rider')).expect(200);
     const current = await http.get('/v1/rider/jobs/current').set(bearer('rider')).expect(200);
     expect(current.body.job).toMatchObject({ reference: ref, status: 'accepted', recipientPhone: null, packageNote: 'Documents in an envelope' });
 
+    expect((await http.post(`/v1/rider/jobs/${ref}/pickup`).set(bearer('rider')).send({ code: pickupCode, lat: MARARABA.lat, lng: MARARABA.lng }).expect(422)).body.error).toBe('photo_required');
+    await photo(ref, 'pickup');
     const wrong = await http.post(`/v1/rider/jobs/${ref}/pickup`).set(bearer('rider')).send({ code: '000000', lat: MARARABA.lat, lng: MARARABA.lng }).expect(422);
     expect(wrong.body.error).toBe('code_invalid');
     await http.post(`/v1/rider/jobs/${ref}/pickup`).set(bearer('rider')).send({ code: pickupCode, lat: MARARABA.lat, lng: MARARABA.lng }).expect(200);
     expect(messaging.sent.find((m) => m.templateId === 'dispatch_delivery_code')).toMatchObject({ to: '+2348035550101', vars: { code: deliveryCode } });
+    await photo(ref, 'dropoff');
     const done = await http.post(`/v1/rider/jobs/${ref}/deliver`).set(bearer('rider')).send({ code: deliveryCode, lat: KARU.lat, lng: KARU.lng }).expect(200);
     expect(done.body).toMatchObject({ status: 'delivered', collectCashKobo: '0', flaggedFarFromDropoff: false });
 
@@ -218,7 +243,12 @@ describe('dispatch over HTTP', () => {
     const list = await http.get('/v1/admin/dispatch/jobs?status=delivered').set(bearer('ops')).expect(200);
     expect(list.body.jobs.map((j: { reference: string }) => j.reference)).toContain(ref);
     const ev = await http.get(`/v1/admin/dispatch/jobs/${ref}/events`).set(bearer('fin')).expect(200);
-    expect(ev.body.events.map((x: { kind: string }) => x.kind)).toEqual(['booked', 'paid', 'accepted', 'picked_up', 'delivered']);
+    expect(ev.body.events.map((x: { kind: string }) => x.kind)).toEqual(['booked', 'paid', 'accepted', 'photo_pickup', 'picked_up', 'photo_dropoff', 'delivered']);
+    const photos = (await http.get(`/v1/admin/dispatch/jobs/${ref}/photos`).set(bearer('ops')).expect(200)).body.photos;
+    expect(photos.map((x: { stage: string }) => x.stage).sort()).toEqual(['dropoff', 'pickup']);
+    const file = await http.get(`/v1/admin/dispatch/jobs/${ref}/photos/${photos[0].id}`).set(bearer('ops')).expect(200);
+    expect(file.headers['content-type']).toBe('image/jpeg');
+    await http.get(`/v1/admin/dispatch/jobs/${ref}/photos`).set(bearer('sender')).expect(403);
     await http.get('/v1/admin/dispatch/jobs').set(bearer('rider')).expect(403);
     expect((await http.post(`/v1/me/dispatch/jobs/${ref}/cancel`).set(bearer('sender')).send({ reason: 'too late' }).expect(409)).body.error).toBe('invalid_status');
   });
@@ -318,7 +348,7 @@ describe('refunds over HTTP', () => {
     const b = await http
       .post('/v1/me/dispatch/jobs')
       .set(bearer('sender'))
-      .send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101' })
+      .send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada Recipient', recipientPhone: '0803 555 0101', parcel: PARCEL })
       .expect(201);
     await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('fin')).send({ reference: b.body.reference, amountKobo: q.body.fareKobo }).expect(200);
     const c = await http.post(`/v1/me/dispatch/jobs/${b.body.reference}/cancel`).set(bearer('sender')).send({ reason: 'changed my mind' }).expect(200);
@@ -339,5 +369,28 @@ describe('refunds over HTTP', () => {
     expect((await http.get('/v1/admin/dispatch/refunds').set(bearer('fin')).expect(200)).body.refunds.some((x: { reference: string }) => x.reference === r.reference)).toBe(false);
     expect((await http.get('/v1/admin/dispatch/refunds?all=1').set(bearer('fin')).expect(200)).body.refunds.find((x: { reference: string }) => x.reference === r.reference)).toMatchObject({ status: 'processed' });
     await http.post('/v1/admin/payments/sandbox/refund-result').set(bearer('fin')).send({ reference: r.reference, outcome: 'failed' }).expect(400);
+  });
+});
+
+
+describe('refusing a parcel at pickup, over HTTP', () => {
+  it("the rider taps Can't carry this: prohibited pays the call-out fee and refunds the rest; staff edit the list", async () => {
+    const list = (await http.get('/v1/dispatch/prohibited-items').set(bearer('sender')).expect(200)).body;
+    expect(list.version).toBe(1);
+    await http.put('/v1/admin/dispatch/prohibited-items').set(bearer('sender')).send({ items: ['Fireworks'] }).expect(403);
+    const v2 = await http.put('/v1/admin/dispatch/prohibited-items').set(bearer('ops')).send({ items: [...list.items, 'Fireworks'] }).expect(200);
+    expect(v2.body.version).toBe(2);
+
+    const q = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
+    expect(q.body.prohibitedItems.items).toContain('Fireworks');
+    expect((await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '08035550101', parcel: PARCEL }).expect(422)).body.error).toBe('prohibited_list_changed');
+    const b = await http.post('/v1/me/dispatch/jobs').set(bearer('sender')).send({ quoteId: q.body.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '08035550101', parcel: { ...PARCEL, prohibitedListVersion: 2 } }).expect(201);
+    await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('fin')).send({ reference: b.body.reference, amountKobo: q.body.fareKobo }).expect(200);
+    await http.post(`/v1/rider/jobs/${b.body.reference}/accept`).set(bearer('rider')).expect(200);
+    await http.post(`/v1/rider/jobs/${b.body.reference}/refuse`).set(bearer('rider')).send({ reason: 'because' }).expect(400);
+    const r = await http.post(`/v1/rider/jobs/${b.body.reference}/refuse`).set(bearer('rider')).send({ reason: 'prohibited', note: 'It is a crate of beer' }).expect(200);
+    expect(r.body).toMatchObject({ status: 'cancelled', calloutFeeKobo: '50000', refundKobo: (BigInt(q.body.fareKobo) - 50000n).toString() });
+    const seen = (await http.get(`/v1/me/dispatch/jobs/${b.body.reference}`).set(bearer('sender')).expect(200)).body;
+    expect(seen).toMatchObject({ status: 'cancelled', refused: { reason: 'prohibited', note: 'It is a crate of beer' }, refund: { status: 'in_progress' } });
   });
 });

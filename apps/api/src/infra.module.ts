@@ -133,9 +133,15 @@ export class InfraModule implements OnApplicationShutdown {
     const payments = createPayments(config, now);
     const checkout = overrides.checkout ?? payments.checkout;
     const payouts = overrides.payouts ?? payments.payouts;
+    const localStore = (sub: string) =>
+      config.LOCAL_DOCUMENTS_DIR ? new FolderDocumentStore(join(config.LOCAL_DOCUMENTS_DIR, sub)) : new MemoryDocumentStore();
+    const kycDocuments =
+      overrides.kycDocuments ?? (config.KYC_BUCKET ? new S3DocumentStore(config.KYC_BUCKET) : localStore('kyc'));
     const dispatch = new DispatchService(pool, overrides.routes ?? new SandboxRoutes(), checkout, messaging, {
       // A key of its own, derived so no new secret is needed: delivery codes never reuse the OTP pepper directly.
       codePepper: createHash('sha256').update('dispatch-codes:').update(config.AUTH_OTP_PEPPER).digest(),
+      // Pickup and drop-off photos live in the KYC bucket under kyc/jobs/ (the API may only write under kyc/).
+      photos: kycDocuments,
     });
     const lending = new LendingService(pool, now, {
       requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
@@ -143,12 +149,8 @@ export class InfraModule implements OnApplicationShutdown {
       requireIdentityCheck: config.REQUIRE_ID_CHECK,
       requireApplication: config.REQUIRE_APPLICATION,
     });
-    const localStore = (sub: string) =>
-      config.LOCAL_DOCUMENTS_DIR ? new FolderDocumentStore(join(config.LOCAL_DOCUMENTS_DIR, sub)) : new MemoryDocumentStore();
     const documents =
       overrides.documents ?? (config.CONTRACTS_BUCKET ? new S3DocumentStore(config.CONTRACTS_BUCKET) : localStore('contracts'));
-    const kycDocuments =
-      overrides.kycDocuments ?? (config.KYC_BUCKET ? new S3DocumentStore(config.KYC_BUCKET) : localStore('kyc'));
     const contracts = new ContractsService(pool, messaging, documents, {
       otpPepper: config.AUTH_OTP_PEPPER,
       signingBaseUrl: config.SIGNING_BASE_URL ?? null,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
+import { MemoryDocumentStore, SandboxCheckout, SandboxMessaging, SandboxRoutes } from '@project/adapters';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { DispatchService, PLACEHOLDER_PRICING } from './service.js';
 import { pointInPolygon, validatePolygon, type LatLng } from './zones.js';
@@ -64,7 +64,7 @@ describe('restricted zones refuse deliveries', () => {
   afterAll(async () => db?.drop());
   beforeEach(async () => {
     now = new Date('2026-12-12T09:00:00Z');
-    svc = new DispatchService(db.pool, new SandboxRoutes(), new SandboxCheckout('zones-test-secret-1'), new SandboxMessaging(), { codePepper: randomBytes(32) }, () => now);
+    svc = new DispatchService(db.pool, new SandboxRoutes(), new SandboxCheckout('zones-test-secret-1'), new SandboxMessaging(), { codePepper: randomBytes(32), photos: new MemoryDocumentStore() }, () => now);
     await svc.setPricing(PLACEHOLDER_PRICING, null, true);
     await db.pool.query('DELETE FROM delivery_zone');
   });
@@ -79,7 +79,7 @@ describe('restricted zones refuse deliveries', () => {
   it('a zone added after the quote still stops the booking, before payment', async () => {
     const q = await svc.quote(customer, MARARABA, KARU);
     await svc.zones.save(staff, { name: 'Karu test zone', polygon: [[9.0, 7.55], [9.0, 7.58], [9.03, 7.58], [9.03, 7.55]], sourceNote: 'Test boundary, not real' });
-    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '08035550101' })).rejects.toMatchObject({ code: 'restricted_zone' });
+    await expect(svc.book(customer, { quoteId: q.quoteId, paymentMethod: 'in_app', recipientName: 'Ada', recipientPhone: '08035550101', parcel: { size: 'small', category: 'documents', declaredValueKobo: '2000000', fragile: false, prohibitedListVersion: 1, prohibitedConfirmed: true } })).rejects.toMatchObject({ code: 'restricted_zone' });
     expect((await db.pool.query('SELECT count(*)::int AS n FROM dispatch_job')).rows[0].n).toBe(0);
   });
 

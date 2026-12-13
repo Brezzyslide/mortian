@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { api, fetchBlob } from '../api';
 import { useAuth } from '../auth';
 import { ErrorBox, Notice, Page, useAction, useLoad } from '../components/ui';
 import { bps, dateTime, naira, toKobo } from '../format';
@@ -376,11 +376,15 @@ function JobHistory({ reference, canCancel, onDone }: { reference: string; canCa
               <td className="muted">
                 {typeof e.details['fromDropoffM'] === 'number' && `${e.details['fromDropoffM']} m from drop-off`}
                 {typeof e.details['reason'] === 'string' && String(e.details['reason'])}
+                {typeof e.details['note'] === 'string' && `: ${String(e.details['note'])}`}
+                {typeof e.details['calloutFeeKobo'] === 'string' && e.details['calloutFeeKobo'] !== '0' && ` · call-out ${naira(String(e.details['calloutFeeKobo']))}`}
+                {e.details['parcel'] !== undefined && <ParcelText p={e.details['parcel'] as ParcelDetails} />}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <JobPhotos reference={reference} />
       {canCancel && data && !final && (
         <form
           className="row"
@@ -402,6 +406,86 @@ function JobHistory({ reference, canCancel, onDone }: { reference: string; canCa
   );
 }
 
+type ParcelDetails = { size: string; category: string; declaredValueKobo: string; fragile: boolean; prohibitedListVersion: number; overCapAccepted: boolean };
+function ParcelText({ p }: { p: ParcelDetails }) {
+  return (
+    <span>
+      {p.size}, {p.category}, declared {naira(p.declaredValueKobo)}
+      {p.overCapAccepted ? ' (above the cap, at the sender’s risk)' : ''}
+      {p.fragile ? ', fragile' : ''}; prohibited list v{p.prohibitedListVersion} confirmed
+    </span>
+  );
+}
+
+/** Pickup and drop-off photos, opened through the API (every file is served no-store). */
+function JobPhotos({ reference }: { reference: string }) {
+  const { data } = useLoad(() => api<{ photos: { id: string; stage: string; capturedAt: string; lat: number; lng: number }[] }>(`/admin/dispatch/jobs/${reference}/photos`), [reference]);
+  const [url, setUrl] = useState<string | null>(null);
+  const action = useAction();
+  if (!data?.photos?.length) return null;
+  return (
+    <div>
+      <h3>Photos</h3>
+      {data.photos.map((p) => (
+        <button
+          key={p.id}
+          className="link"
+          onClick={() =>
+            void action.run(async () => {
+              const blob = await fetchBlob(`/admin/dispatch/jobs/${reference}/photos/${p.id}`);
+              setUrl(URL.createObjectURL(blob));
+            })
+          }
+        >
+          {p.stage === 'pickup' ? 'At pickup' : 'At drop-off'}, {dateTime(p.capturedAt)} ({p.lat.toFixed(4)}, {p.lng.toFixed(4)})
+        </button>
+      ))}
+      {url && <img src={url} alt={`${reference} parcel photo`} style={{ maxWidth: 360, display: 'block' }} />}
+      <ErrorBox error={action.error} />
+    </div>
+  );
+}
+
+/** The prohibited-items list senders confirm. A change is a new version; bookings keep theirs. */
+export function ProhibitedItems() {
+  const { can } = useAuth();
+  const { data, error, reload } = useLoad(() => api<{ version: number; items: string[] }>('/dispatch/prohibited-items'), []);
+  const [text, setText] = useState<string | null>(null);
+  const action = useAction();
+  return (
+    <div className="panel">
+      <h2 style={{ marginTop: 0 }}>Prohibited items {data && <span className="muted">(version {data.version})</span>}</h2>
+      <ErrorBox error={error ?? action.error} />
+      {text === null ? (
+        <>
+          <ul>{data?.items.map((i) => <li key={i}>{i}</li>)}</ul>
+          {can('dispatch_ops', 'manager') && data && (
+            <button className="secondary" onClick={() => setText(data.items.join('\n'))}>
+              Change the list
+            </button>
+          )}
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void action.run(() => api('/admin/dispatch/prohibited-items', { method: 'PUT', body: { items: text.split('\n').map((x) => x.trim()).filter(Boolean) } })).then((ok) => ok && (setText(null), reload()));
+          }}
+        >
+          <label>
+            One item per line. Senders must confirm the new list before booking.
+            <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          <button disabled={action.busy}>Publish new version</button>{' '}
+          <button type="button" className="secondary" onClick={() => setText(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 interface Pricing {
   baseFareKobo: string;
   perKmKobo: string;
@@ -409,6 +493,8 @@ interface Pricing {
   commissionBps: number;
   cashDebtLimitKobo: string;
   searchRadiusM: number;
+  liabilityCapKobo: string;
+  calloutFeeKobo: string;
   isPlaceholder: boolean;
   createdAt: string;
 }
@@ -440,6 +526,10 @@ export function DispatchPricing() {
             <dd>{naira(p.cashDebtLimitKobo)} (riders owing more get no cash jobs)</dd>
             <dt>Job radius</dt>
             <dd>{(p.searchRadiusM / 1000).toFixed(1)} km from the pickup</dd>
+            <dt>Liability cap</dt>
+            <dd>{naira(p.liabilityCapKobo)} per delivery, lost or damaged (placeholder until decided)</dd>
+            <dt>Call-out fee</dt>
+            <dd>{naira(p.calloutFeeKobo)} to a rider who refuses a prohibited parcel</dd>
             <dt>Since</dt>
             <dd>{dateTime(p.createdAt)}</dd>
           </dl>
@@ -454,6 +544,8 @@ export function DispatchPricing() {
                   commission: String(p.commissionBps / 100),
                   debt: String(Number(p.cashDebtLimitKobo) / 100),
                   radius: String(p.searchRadiusM / 1000),
+                  cap: String(Number(p.liabilityCapKobo) / 100),
+                  callout: String(Number(p.calloutFeeKobo) / 100),
                 })
               }
             >
@@ -477,6 +569,8 @@ export function DispatchPricing() {
                     commissionBps: Math.round(Number(f['commission']) * 100),
                     cashDebtLimitKobo: toKobo(f['debt']!),
                     searchRadiusM: Math.round(Number(f['radius']) * 1000),
+                    liabilityCapKobo: toKobo(f['cap']!),
+                    calloutFeeKobo: f['callout'] === '0' ? '0' : toKobo(f['callout']!),
                   },
                 }),
               )
@@ -507,6 +601,14 @@ export function DispatchPricing() {
             Job radius (km)
             <input value={f['radius']} onChange={set('radius')} required inputMode="decimal" />
           </label>
+          <label>
+            Liability cap per delivery (₦)
+            <input value={f['cap']} onChange={set('cap')} required />
+          </label>
+          <label>
+            Call-out fee (₦)
+            <input value={f['callout']} onChange={set('callout')} required />
+          </label>
           <div className="row">
             <button disabled={action.busy}>Save new prices</button>
             <button type="button" className="secondary" onClick={() => setF(null)}>
@@ -518,6 +620,7 @@ export function DispatchPricing() {
           </p>
         </form>
       )}
+      <ProhibitedItems />
     </Page>
   );
 }

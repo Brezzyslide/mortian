@@ -1,7 +1,7 @@
-import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, ForbiddenException, Get, HttpCode, HttpStatus, Inject, Param, Post, Query } from '@nestjs/common';
+import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Inject, Param, Post, Put, Query, Res, UnsupportedMediaTypeException } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { DispatchError, DispatchService, PLACEHOLDER_PRICING } from '@project/dispatch';
+import { DispatchError, DispatchService, ParcelError, PLACEHOLDER_PRICING, REFUSAL_REASONS } from '@project/dispatch';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
@@ -18,7 +18,21 @@ const STATUS: Partial<Record<DispatchError['code'], number>> = {
   own_job: HttpStatus.FORBIDDEN,
   amount_too_high: HttpStatus.BAD_REQUEST,
   restricted_zone: HttpStatus.UNPROCESSABLE_ENTITY,
+  photo_required: HttpStatus.UNPROCESSABLE_ENTITY,
+  invalid_photo: HttpStatus.UNPROCESSABLE_ENTITY,
 };
+
+/** Booking details refused: 422, and for the liability cap the cap itself so the app can show it. */
+@Catch(ParcelError)
+export class ParcelErrorFilter implements ExceptionFilter {
+  catch(err: ParcelError, host: ArgumentsHost): void {
+    host
+      .switchToHttp()
+      .getResponse<Response>()
+      .status(HttpStatus.UNPROCESSABLE_ENTITY)
+      .json({ error: err.code, message: err.message, ...(err.capKobo ? { liabilityCapKobo: err.capKobo } : {}) });
+  }
+}
 
 @Catch(DispatchError)
 export class DispatchErrorFilter implements ExceptionFilter {
@@ -36,7 +50,30 @@ const Book = z.object({
   recipientName: z.string().trim().min(2).max(120),
   recipientPhone: z.string().min(7).max(20),
   packageNote: z.string().trim().max(300).nullable().optional(),
+  /** Size, type, value, fragile, the prohibited-list version confirmed; checked by validateParcel. */
+  parcel: z
+    .object({
+      size: z.unknown(),
+      category: z.unknown(),
+      declaredValueKobo: z.unknown(),
+      fragile: z.unknown(),
+      prohibitedListVersion: z.unknown(),
+      prohibitedConfirmed: z.unknown(),
+      acceptOverCap: z.unknown().optional(),
+    })
+    .optional(),
 });
+const CompanyParcel = z.object({ size: z.unknown(), category: z.unknown(), fragile: z.unknown(), prohibitedListVersion: z.unknown(), prohibitedConfirmed: z.unknown() });
+const Refuse = z.object({ reason: z.enum(REFUSAL_REASONS), note: z.string().max(300).nullable().optional() });
+const Capture = z.object({
+  stage: z.enum(['pickup', 'dropoff']),
+});
+const CaptureHeaders = z.object({
+  'x-capture-at': z.string().max(40),
+  'x-capture-lat': z.coerce.number(),
+  'x-capture-lng': z.coerce.number(),
+});
+const ProhibitedList = z.object({ items: z.array(z.string().max(100)).min(1).max(40) });
 const Reason = z.object({ reason: z.string().trim().min(3).max(300) });
 const Apply = z.union([
   z.object({ kind: z.literal('own_bike') }),
@@ -58,6 +95,9 @@ const Pricing = z.object({
   commissionBps: z.number().int().min(0).max(5000),
   cashDebtLimitKobo: Kobo,
   searchRadiusM: z.number().int().min(500).max(50_000),
+  /** Optional: unset keeps the cap and call-out fee in force. */
+  liabilityCapKobo: Kobo.optional(),
+  calloutFeeKobo: Kobo.optional(),
 });
 const Ref = z.string().regex(/^DJ-\d{6,}$/);
 const customer = (a: AccessClaims) => {
@@ -65,7 +105,15 @@ const customer = (a: AccessClaims) => {
   return a.sub;
 };
 const asText = (p: Awaited<ReturnType<DispatchService['currentPricing']>>) =>
-  p && { ...p, baseFareKobo: String(p.baseFareKobo), perKmKobo: String(p.perKmKobo), minFareKobo: String(p.minFareKobo), cashDebtLimitKobo: String(p.cashDebtLimitKobo) };
+  p && {
+    ...p,
+    baseFareKobo: String(p.baseFareKobo),
+    perKmKobo: String(p.perKmKobo),
+    minFareKobo: String(p.minFareKobo),
+    cashDebtLimitKobo: String(p.cashDebtLimitKobo),
+    liabilityCapKobo: String(p.liabilityCapKobo),
+    calloutFeeKobo: String(p.calloutFeeKobo),
+  };
 
 @Controller()
 export class DispatchController {
@@ -88,7 +136,8 @@ export class DispatchController {
   @Post('me/dispatch/jobs')
   @HttpCode(201)
   book(@Body() body: unknown, @Auth() auth: AccessClaims) {
-    return this.svc.book(customer(auth), parseBody(Book, body));
+    const b = parseBody(Book, body);
+    return this.svc.book(customer(auth), { ...b, parcel: b.parcel ?? null });
   }
 
   @Get('me/dispatch/jobs')
@@ -153,6 +202,24 @@ export class DispatchController {
   pickup(@Param('ref') ref: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     const b = parseBody(Code, body);
     return this.svc.pickup(customer(auth), parseBody(Ref, ref), b.code, b);
+  }
+
+  /** "Can't carry this", before pickup: prohibited, too big, or not as described. */
+  @Post('rider/jobs/:ref/refuse')
+  @HttpCode(200)
+  refuse(@Param('ref') ref: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const b = parseBody(Refuse, body);
+    return this.svc.refuse(customer(auth), parseBody(Ref, ref), b.reason, b.note ?? null);
+  }
+
+  /** Camera photo of the parcel (raw JPEG/PNG body); time and location in headers, like documents. */
+  @Post('rider/jobs/:ref/photos')
+  @HttpCode(201)
+  photo(@Param('ref') ref: string, @Query() query: unknown, @Headers() headers: unknown, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const { stage } = parseBody(Capture, query);
+    const h = parseBody(CaptureHeaders, headers);
+    if (!Buffer.isBuffer(body)) throw new UnsupportedMediaTypeException({ error: 'unsupported_type', message: 'Send the photo as image/jpeg or image/png' });
+    return this.svc.addPhoto(customer(auth), parseBody(Ref, ref), stage, body, { at: new Date(h['x-capture-at']), lat: h['x-capture-lat'], lng: h['x-capture-lng'] });
   }
 
   @Post('rider/jobs/:ref/deliver')
@@ -259,8 +326,8 @@ export class DispatchController {
   @Post('admin/lending/accounts/:accountRef/delivery')
   @HttpCode(201)
   async bookCompanyDelivery(@Param('accountRef') accountRef: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
-    const b = parseBody(z.object({ pickup: Place, dropoff: Place }), body);
-    return { delivery: await this.svc.bookCompanyDelivery(auth.sub, parseBody(z.string().regex(/^FA-\d{6,}$/), accountRef), b.pickup, b.dropoff) };
+    const b = parseBody(z.object({ pickup: Place, dropoff: Place, parcel: CompanyParcel.optional() }), body);
+    return { delivery: await this.svc.bookCompanyDelivery(auth.sub, parseBody(z.string().regex(/^FA-\d{6,}$/), accountRef), b.pickup, b.dropoff, b.parcel) };
   }
 
   @StaffRoles('dispatch_ops', 'manager', 'finance')
@@ -273,6 +340,31 @@ export class DispatchController {
   @Get('admin/dispatch/jobs/:ref/events')
   async events(@Param('ref') ref: string) {
     return { events: await this.svc.jobEvents(parseBody(Ref, ref)) };
+  }
+
+  @StaffRoles('dispatch_ops', 'manager', 'finance')
+  @Get('admin/dispatch/jobs/:ref/photos')
+  async photos(@Param('ref') ref: string) {
+    return { photos: await this.svc.jobPhotos(parseBody(Ref, ref)) };
+  }
+
+  @StaffRoles('dispatch_ops', 'manager', 'finance')
+  @Get('admin/dispatch/jobs/:ref/photos/:id')
+  async photoFile(@Param('ref') ref: string, @Param('id') id: string, @Res() res: Response) {
+    const f = await this.svc.jobPhotoFile(parseBody(Ref, ref), parseBody(z.uuid(), id));
+    res.set({ 'content-type': f.contentType, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).send(f.body);
+  }
+
+  /** The prohibited-items list senders confirm. Any signed-in user may read it. */
+  @Get('dispatch/prohibited-items')
+  prohibited() {
+    return this.svc.prohibitedList();
+  }
+
+  @StaffRoles('dispatch_ops', 'manager')
+  @Put('admin/dispatch/prohibited-items')
+  setProhibited(@Body() body: unknown, @Auth() auth: AccessClaims) {
+    return this.svc.setProhibitedList(parseBody(ProhibitedList, body).items, auth.sub);
   }
 
   @StaffRoles('dispatch_ops', 'manager')

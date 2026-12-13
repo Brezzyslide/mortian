@@ -48,7 +48,7 @@ try {
   const templates = await contracts.seedPlaceholderTemplate(by);
   if (templates.length) done.push(`placeholder agreements (${templates.length})`);
 
-  const dispatch = new DispatchService(pool, new SandboxRoutes(), new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET), messaging, { codePepper: Buffer.alloc(32) });
+  const dispatch = new DispatchService(pool, new SandboxRoutes(), new SandboxCheckout(config.COLLECTIONS_WEBHOOK_SECRET), messaging, { codePepper: Buffer.alloc(32), photos: new MemoryDocumentStore() });
   if (!(await dispatch.currentPricing())) {
     await dispatch.setPricing(PLACEHOLDER_PRICING, by, true);
     done.push('delivery pricing');

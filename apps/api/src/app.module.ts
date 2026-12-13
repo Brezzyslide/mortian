@@ -9,7 +9,7 @@ import type { AppConfig } from './config.js';
 import { HealthController } from './health/health.controller.js';
 import { AuthErrorFilter } from './http.js';
 import { AssetErrorFilter, AssetsController, LendingErrorFilter } from './assets/assets.controller.js';
-import { DispatchController, DispatchErrorFilter } from './dispatch/dispatch.controller.js';
+import { DispatchController, DispatchErrorFilter, ParcelErrorFilter } from './dispatch/dispatch.controller.js';
 import { OnboardingErrorFilter, RiderOnboardingController } from './dispatch/rider-onboarding.controller.js';
 import { ZoneErrorFilter, ZonesController } from './dispatch/zones.controller.js';
 import { PayoutErrorFilter, PayoutsController } from './dispatch/payouts.controller.js';
@@ -82,6 +82,7 @@ export class AppModule {
         { provide: APP_FILTER, useClass: ZoneErrorFilter },
         { provide: APP_FILTER, useClass: BvnErrorFilter },
         { provide: APP_FILTER, useClass: DispatchErrorFilter },
+        { provide: APP_FILTER, useClass: ParcelErrorFilter },
         { provide: APP_FILTER, useClass: PayoutErrorFilter },
         { provide: APP_INTERCEPTOR, useClass: BigIntInterceptor },
       ],

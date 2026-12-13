@@ -46,18 +46,50 @@ Commercial motorcycles (okada) are banned in parts of the FCT, and bikes caught 
 
 Versioned. Fare = base + per-km × route distance, at least the minimum, rounded **up** to the whole naira. Commission is a share of the fare. A quote records the pricing version and the distance source, lasts 10 minutes, belongs to one customer and books once; later price changes never change it. Placeholder prices (₦500 + ₦150/km, minimum ₦1,000, 20% commission, ₦5,000 cash debt limit, 5 km radius) are marked as such.
 
+Pricing also sets the **liability cap** (most the company pays for a lost or damaged parcel) and the **call-out fee** (paid to a rider who refuses a prohibited parcel). Both are placeholders until decided (₦50,000 and ₦500). A quote keeps the cap of its pricing version. No insurance is sold.
+
 Distance comes from the `Routes` port. The sandbox uses straight-line distance × 1.3; a maps provider (Google Maps or Mapbox) replaces it before customers are charged by distance.
 
 ## A job
 
 `awaiting_payment` (in-app only) → `searching` → `accepted` → `picked_up` → `delivered`, or `cancelled` before pickup. The database refuses any move backwards, any change after delivery or cancellation, any change to fare or parties, and a second live job for one rider.
 
-1. **Book.** Customer chooses cash or in-app. In-app jobs get a payment link and wait for a verified payment; riders do not see them until paid.
+1. **Book.** The sender says what it is (see "What is being sent") and chooses cash or in-app. In-app jobs get a payment link and wait for a verified payment; riders do not see them until paid.
 2. **Accept.** First rider to accept wins (row lock). A rider cannot accept their own booking.
-3. **Pickup.** The sender gives the rider the 6-digit pickup code. The recipient is then texted the 6-digit delivery code (`dispatch_delivery_code`).
-4. **Deliver.** The rider enters the recipient's code. A delivery confirmed more than 500 m from the drop-off is **flagged** for review, not refused (GPS is imprecise).
+3. **Pickup.** The rider takes a camera photo of the parcel, then enters the 6-digit pickup code the sender gives them. The recipient is then texted the 6-digit delivery code (`dispatch_delivery_code`).
+4. **Deliver.** The rider takes a camera photo at drop-off, then enters the recipient's code. A delivery confirmed more than 500 m from the drop-off is **flagged** for review, not refused (GPS is imprecise).
 
 Codes are derived from the job id with a secret key, never stored; the customer sees both while the job is live, never after. Five wrong tries lock a code (staff then help). Every step is an append-only event with who, when and where.
+
+## What is being sent
+
+Every booking (`validateParcel`, packages/dispatch/src/parcels.ts) gives:
+
+| Field | Choices |
+|---|---|
+| Size | small (fits a backpack), medium (fits a delivery box), large (needs to be tied on) |
+| Type | documents, food, clothing, electronics, other |
+| Declared value | naira, required, whole kobo |
+| Fragile | yes or no |
+| Prohibited items | ticked confirmation of the list in force; the booking stores the list version and when it was confirmed |
+
+Refused: anything missing (`invalid_parcel`), the box unticked (`prohibited_not_confirmed`), a list version that is no longer current (`prohibited_list_changed`: the sender must read the new list), and a value above the quoted cap unless the sender accepts carrying it at their own risk (`over_liability_cap`, with the cap; they can simply not book). All are `422`.
+
+The prohibited list starts as: cash and cheques, weapons and ammunition, drugs and controlled medicines, alcohol, live animals, hazardous or flammable goods, stolen goods, anything illegal to carry in Nigeria. Dispatch staff publish new versions in the console (Delivery pricing); versions are immutable.
+
+**Riders** see size, type and fragile on the offer. A Large parcel is not offered to, and cannot be accepted by, a rider whose current bike has no delivery box (`needs_box`; no bike on record counts as no box).
+
+**Photos.** Pickup and drop-off each need a camera photo (`POST /v1/rider/jobs/:ref/photos?stage=pickup|dropoff`, raw JPEG/PNG with `x-capture-at`, `x-capture-lat`, `x-capture-lng`), at most 15 minutes old and with a location, before the code is accepted (`photo_required`). Photos are stored in the KYC bucket under `kyc/jobs/`, append-only, and staff open them from the job history.
+
+**Refusing at pickup.** Before pickup the rider can tap "Can't carry this" (`POST /v1/rider/jobs/:ref/refuse`) with a reason: prohibited, too big, not as described. The job is cancelled and, in one ledger entry (`dsp-refuse:<ref>`, posted once):
+
+| Paid how | Prohibited | Too big / not as described |
+|---|---|---|
+| In-app (prepaid) | call-out fee to the rider from the fare (never more than the fare), the rest refunded | full refund |
+| Cash | the company pays the call-out fee (`dsp:expense:callout`): no fare was taken | nothing to post |
+| Company (buy and deliver) | owed by the company like the fare (`dsp:receivable:company_deliveries`) | nothing to post |
+
+Refunds follow the usual refund flow.
 
 ## Money (dispatch book)
 
@@ -123,13 +155,13 @@ Providers do not dedupe refund requests, so a refund is claimed before it is sen
 
 ## Customer booking (customer app)
 
-Home → **Send a parcel** (shown only while the dispatch product is live): pickup, then drop-off, each chosen by dropping a pin on a Google map, "Use my location", or searching an address (Places autocomplete, Nigeria only). The pin is what counts; the customer edits the address line the rider reads and adds a landmark. Then the price (holds 10 minutes; an expired one is refreshed rather than booked), recipient name and phone, what it is, and cash or pay now. The delivery page shows the status (refreshing every 15 seconds while moving), the pickup code to give the rider, the delivery code texted to the recipient, the rider with a call button, the pay link while unpaid (kept on the job so it survives leaving the page), and cancel with a reason before pickup.
+Home → **Send a parcel** (shown only while the dispatch product is live): pickup, then drop-off, each chosen by dropping a pin on a Google map, "Use my location", or searching an address (Places autocomplete, Nigeria only). The pin is what counts; the customer edits the address line the rider reads and adds a landmark. Then the price (holds 10 minutes; an expired one is refreshed rather than booked), recipient name and phone, size, type, value (with the liability limit, and an own-risk tick above it), fragile, the prohibited list to confirm, an optional note, and cash or pay now. The delivery page shows the status (refreshing every 15 seconds while moving), the pickup code to give the rider, the delivery code texted to the recipient, the rider with a call button, the pay link while unpaid (kept on the job so it survives leaving the page), and cancel with a reason before pickup.
 
 Billable Google calls per booking: two map loads, one reverse geocode per pin, an autocomplete session only if the customer searches. Distance and fares never call Google (the `Routes` port estimates them). Without a maps key the screens still work without the map.
 
 ## Not yet built
 
-- Merchants and bulk bookings, live tracking map, proof-of-delivery photos, disputes.
+- Merchants and bulk bookings, live tracking map, a disputes and claims process (photos are kept for it).
 
 `GET /v1/rider/earnings` also returns `today` and `thisWeek` (`{ earnedKobo, trips }`): fare less commission on jobs delivered that Lagos day, and since Monday (Lagos). Cash and in-app jobs both count; these are figures for the rider, not ledger balances.
 
@@ -157,6 +189,9 @@ Console → **Office cash** (finance, manager).
 - A decided count is final (database trigger); counts cannot be deleted. Shortages are expensed, not charged to anyone: deciding who pays is a staff matter outside the ledger.
 
 ## Buy and deliver
+
+Staff booking a buy-and-deliver delivery give the same parcel fields; the declared value is what the item cost (its asset record, else the approved price), and a value above the cap is the company's own risk.
+
 
 When a buy-and-deliver account has started, a manager books the delivery of the item from the account page (Console → account → **Delivery to the customer**). They enter the supplier and customer addresses, with coordinates pasted from Google Maps.
 

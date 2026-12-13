@@ -1056,6 +1056,7 @@ describe('buy and deliver: booking the delivery', () => {
     sessionStorage.setItem('console.refresh', 'r');
     handler = (url, init) => {
       if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'mgr', kind: 'staff', mfa: true, roles: ['manager'] }), refreshToken: 'r2' } };
+      if (url === '/v1/dispatch/prohibited-items') return { status: 200, body: { version: 3, items: ['Cash and cheques', 'Alcohol'] } };
       if (url === '/v1/admin/lending/accounts/FA-000012')
         return {
           status: 200,
@@ -1085,6 +1086,11 @@ describe('buy and deliver: booking the delivery', () => {
     await user.type(screen.getByLabelText('Pickup coordinates'), '9.0765, 7.4895');
     await user.type(screen.getByLabelText("Customer's address"), 'Karu site, plot 12');
     await user.type(screen.getByLabelText("Customer's coordinates"), 'nonsense');
+    await user.selectOptions(screen.getByLabelText('Size'), 'large');
+    await user.selectOptions(screen.getByLabelText('Type of item'), 'electronics');
+    await user.click(screen.getByLabelText('Fragile'));
+    expect(screen.getByRole('button', { name: 'Book the delivery' })).toBeDisabled();
+    await user.click(await screen.findByLabelText(/Nothing on the prohibited list \(v3\)/));
     await user.click(screen.getByRole('button', { name: 'Book the delivery' }));
     expect(await screen.findByText(/Coordinates look like/)).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Customer's coordinates"));
@@ -1094,6 +1100,7 @@ describe('buy and deliver: booking the delivery', () => {
       expect(bodies['POST /v1/admin/lending/accounts/FA-000012/delivery']).toEqual({
         pickup: { address: 'LG shop, Wuse market', lat: 9.0765, lng: 7.4895 },
         dropoff: { address: 'Karu site, plot 12', lat: 9.0167, lng: 7.5667 },
+        parcel: { size: 'large', category: 'electronics', fragile: true, prohibitedListVersion: 3, prohibitedConfirmed: true },
       }),
     );
   });
@@ -1103,6 +1110,31 @@ describe('buy and deliver: booking the delivery', () => {
     expect(await screen.findByText('482913')).toBeInTheDocument();
     expect(screen.getByText(/Emeka, \+2348030000009/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Book the delivery' })).toBeNull();
+  });
+});
+
+describe('delivery pricing: liability cap, call-out fee and the prohibited list', () => {
+  it('shows the cap and call-out fee and lets dispatch staff publish a new prohibited list', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('console.refresh', 'r');
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'ops', kind: 'staff', mfa: true, roles: ['dispatch_ops'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/dispatch/pricing')
+        return { status: 200, body: { pricing: { baseFareKobo: '50000', perKmKobo: '15000', minFareKobo: '100000', commissionBps: 2000, cashDebtLimitKobo: '500000', searchRadiusM: 5000, liabilityCapKobo: '5000000', calloutFeeKobo: '50000', isPlaceholder: true, createdAt: '2026-12-01T09:00:00Z' } } };
+      if (url === '/v1/dispatch/prohibited-items') return { status: 200, body: { version: 1, items: ['Cash and cheques', 'Alcohol'] } };
+      if (url === '/v1/admin/dispatch/prohibited-items') return { status: 200, body: { version: 2, items: ['Cash and cheques', 'Alcohol', 'Fireworks'] } };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/delivery-pricing');
+    render(<App />);
+    expect(await screen.findByText(/₦50,000.00 per delivery/)).toBeInTheDocument();
+    expect(screen.getByText(/₦500.00 to a rider who refuses/)).toBeInTheDocument();
+    expect(await screen.findByText('Alcohol')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change the list' }));
+    const box = screen.getByLabelText(/One item per line/);
+    await user.type(box, '{enter}Fireworks');
+    await user.click(screen.getByRole('button', { name: 'Publish new version' }));
+    await waitFor(() => expect(bodies['PUT /v1/admin/dispatch/prohibited-items']).toEqual({ items: ['Cash and cheques', 'Alcohol', 'Fireworks'] }));
   });
 });
 
