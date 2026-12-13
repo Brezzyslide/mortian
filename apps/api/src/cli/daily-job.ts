@@ -23,6 +23,7 @@ const lending = new LendingService(pool, now, {
   requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
   requireAsset: config.REQUIRE_ASSET_AT_HANDOVER,
       requireIdentityCheck: config.REQUIRE_ID_CHECK,
+      requireApplication: config.REQUIRE_APPLICATION,
 });
 const arrears = new ArrearsService(pool, lending, messaging, now);
 // Same adapters as the API: swapped for the real provider together.

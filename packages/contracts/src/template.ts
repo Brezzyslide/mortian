@@ -10,6 +10,7 @@ export const PLACEHOLDERS = [
   'contract.issueDate',
   'borrower.name',
   'borrower.phone',
+  'borrower.address',
   'asset.description',
   'asset.price',
   'deposit.amount',
@@ -61,7 +62,7 @@ const HIRE_PURCHASE_BODY = `PLACEHOLDER WORDING. NOT REVIEWED BY A LAWYER. NOT F
 HIRE PURCHASE AGREEMENT {{contract.reference}}
 Date of issue: {{contract.issueDate}}
 
-Between {{company.name}} ("the Company") and {{borrower.name}}, phone {{borrower.phone}} ("the Hirer").
+Between {{company.name}} ("the Company") and {{borrower.name}}, phone {{borrower.phone}}, of {{borrower.address}} ("the Hirer").
 
 1. Asset. The Company lets the Hirer have the use of: {{asset.description}}, cash price {{asset.price}}.
 
@@ -97,7 +98,7 @@ const SCHOOL_FEE_BODY = `PLACEHOLDER WORDING. NOT REVIEWED BY A LAWYER. NOT FOR 
 SCHOOL FEE LOAN AGREEMENT {{contract.reference}}
 Date of issue: {{contract.issueDate}}
 
-Between {{company.name}} ("the Company") and {{borrower.name}}, phone {{borrower.phone}} ("the Borrower").
+Between {{company.name}} ("the Company") and {{borrower.name}}, phone {{borrower.phone}}, of {{borrower.address}} ("the Borrower").
 
 1. What is paid. The Company will pay school fees of {{asset.price}} for {{school.studentName}}, {{school.term}}, directly to {{school.name}} ({{school.account}}). No money is paid to the Borrower.
 

@@ -26,11 +26,14 @@ Before an agreement is signed, the app tells the customer not to pay anything.
 | GET | `/v1/products` | **Public.** `{ products: [{ productCode, name, summary }], deliveries }`: what is live now. No personal data. |
 | GET | `/v1/me/products` | Live products with names and one-line descriptions (`PRODUCT_INFO` in `@project/domain`). |
 | POST | `/v1/me/profile` | `{ fullName }`: letters, spaces, `' . -`, first and last name. Refused with `name_locked` once any application is past review: the name is on terms and contracts, so staff change it. |
-| POST | `/v1/me/applications` | Needs a name (`profile_incomplete`). One open application per product (`application_open`, with its reference), enforced under a per-person lock so double taps cannot create two. |
+| POST | `/v1/me/applications` | `{ productCode, profileVersion, details, guarantors, declarations }`, checked in full before anything is created; see lending.md, "Applications". Needs a name (`profile_incomplete`). One open application per product (`application_open`, with its reference), enforced under a per-person lock so double taps cannot create two. |
 | POST | `/v1/me/applications/:ref/withdraw` | Only while `applied`; otherwise `not_withdrawable`. |
 | GET | `/v1/me/accounts`, `/v1/me/accounts/:ref` | Summary list and full statement with the repayment account, terms, deposit and unit. Another person's reference returns 404. |
 | POST | `/v1/me/documents?kind=` | Raw file body (`image/jpeg`, `image/png`, `application/pdf`), up to 8 MB. |
 | GET | `/v1/me/documents` | Their documents, status and rejection reasons. |
+| GET/PUT | `/v1/me/profile/applicant` | The applicant's details (address, work, income band, commitments, how they repay). Each change is a new version. |
+| GET | `/v1/me/applications`, `/v1/me/applications/:reference` | Each part's review state and reason, the documents still needed. |
+| PUT | `/v1/me/applications/:reference` | Fix what was rejected: `{ profileVersion?, details?, guarantors? }`. |
 | GET | `/v1/me/identity` | Their ID checklist: each item's state, what is missing, whether the ID has expired. |
 
 Name changes and withdrawals are written with their audit record in a single statement.

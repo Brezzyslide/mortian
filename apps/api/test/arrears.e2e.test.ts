@@ -20,6 +20,7 @@ const today = lagosDate(new Date());
 const config = loadConfig({
   APP_ENV: 'test',
   REQUIRE_ID_CHECK: 'false', // ID check covered in customer-id.e2e
+  REQUIRE_APPLICATION: 'false', // in-app application covered in applications.e2e
   DATABASE_URL: process.env.DATABASE_URL,
   AUTH_JWT_SECRET: randomBytes(32).toString('base64'),
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),

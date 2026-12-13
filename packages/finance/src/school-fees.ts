@@ -9,7 +9,7 @@ export const DISBURSEMENT_CLEARING = 'fin:clearing:disbursements';
 
 export class SchoolFeeError extends Error {
   constructor(
-    readonly code: 'not_found' | 'wrong_product' | 'invalid_status' | 'invalid_details' | 'locked' | 'no_details' | 'not_handed_over' | 'already_paid' | 'same_person' | 'duplicate_reference',
+    readonly code: 'not_found' | 'wrong_product' | 'invalid_status' | 'invalid_details' | 'locked' | 'no_details' | 'not_handed_over' | 'already_paid' | 'same_person' | 'duplicate_reference' | 'not_confirmed',
     message?: string,
   ) {
     super(message ?? code);
@@ -29,6 +29,8 @@ export interface SchoolPayee extends SchoolDetails {
   recordedBy: string;
   recordedAt: string;
   paid: { at: string; by: string; transferReference: string } | null;
+  /** Staff confirmed the bank account with the school, saying how. Needed before paying. */
+  confirmed: { at: string; by: string; how: string } | null;
 }
 
 interface AccountRow {
@@ -87,7 +89,8 @@ export class SchoolFeeService {
         `INSERT INTO school_fee_payee (finance_account_id, school_name, student_name, term_label, bank_name, account_number, account_name, recorded_by, recorded_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (finance_account_id) DO UPDATE SET school_name = $2, student_name = $3, term_label = $4, bank_name = $5,
-           account_number = $6, account_name = $7, recorded_by = $8, recorded_at = $9`,
+           account_number = $6, account_name = $7, recorded_by = $8, recorded_at = $9,
+           confirmed_by = NULL, confirmed_at = NULL, confirmed_how = NULL`,
         [fa.id, d.schoolName, d.studentName, d.termLabel, d.bankName, d.accountNumber, d.accountName, actorId, this.clock()],
       );
       await recordAudit(tx, {
@@ -98,6 +101,26 @@ export class SchoolFeeService {
         subjectId: fa.reference,
         details: { schoolName: d.schoolName, bankName: d.bankName, accountLast4: d.accountNumber.slice(-4) },
       });
+      return (await payeeOf(tx, fa.id))!;
+    });
+  }
+
+  /**
+   * A member of staff confirms the bank account with the school itself (not with the customer, who
+   * may have typed their own account), saying how. Not the person who recorded the details.
+   * Recording the details again clears it.
+   */
+  async confirm(financeAccountId: string, how: string, actorId: string): Promise<SchoolPayee> {
+    const h = how.trim().replace(/\s+/g, ' ');
+    if (h.length < 10 || h.length > 300) throw new SchoolFeeError('invalid_details', 'Say how you confirmed it, e.g. "Called the bursar on the number on the school website"');
+    return inTx(this.pool, async (tx) => {
+      const fa = await lockSchoolAccount(tx, financeAccountId);
+      const payee = await payeeOf(tx, fa.id);
+      if (!payee) throw new SchoolFeeError('no_details');
+      if (payee.paid) throw new SchoolFeeError('already_paid');
+      if (payee.recordedBy === actorId) throw new SchoolFeeError('same_person', 'Someone other than the person who recorded the bank details must confirm them');
+      await tx.query('UPDATE school_fee_payee SET confirmed_by = $2, confirmed_at = $3, confirmed_how = $4 WHERE finance_account_id = $1', [fa.id, actorId, this.clock(), h]);
+      await recordAudit(tx, { actorId, actorKind: 'person', action: 'school_fee.payee_confirmed', subjectType: 'finance_account', subjectId: fa.reference, details: { how: h, accountLast4: payee.accountNumber.slice(-4) } });
       return (await payeeOf(tx, fa.id))!;
     });
   }
@@ -114,6 +137,7 @@ export class SchoolFeeService {
       if (['applied', 'approved', 'contracted', 'deposit_paid', 'declined', 'withdrawn'].includes(fa.status)) {
         throw new SchoolFeeError('not_handed_over', 'Pay the school only after the account is handed over');
       }
+      if (!payee.confirmed) throw new SchoolFeeError('not_confirmed', "Confirm the school's bank account with the school before paying");
       if (payee.recordedBy === actorId) throw new SchoolFeeError('same_person', 'Someone other than the person who recorded the bank details must record the payment');
       const dup = await tx.query('SELECT 1 FROM school_fee_payee WHERE transfer_reference = $1', [ref]);
       if (dup.rowCount) throw new SchoolFeeError('duplicate_reference', 'This transfer reference is already recorded');
@@ -157,6 +181,9 @@ export async function payeeOf(q: Queryable | PoolLike, financeAccountId: string)
     paid_at: Date | null;
     paid_by: string | null;
     transfer_reference: string | null;
+    confirmed_by: string | null;
+    confirmed_at: Date | null;
+    confirmed_how: string | null;
   }>('SELECT * FROM school_fee_payee WHERE finance_account_id = $1', [financeAccountId]);
   const r = rows[0];
   if (!r) return null;
@@ -170,6 +197,7 @@ export async function payeeOf(q: Queryable | PoolLike, financeAccountId: string)
     recordedBy: r.recorded_by,
     recordedAt: r.recorded_at.toISOString(),
     paid: r.paid_at ? { at: r.paid_at.toISOString(), by: r.paid_by!, transferReference: r.transfer_reference! } : null,
+    confirmed: r.confirmed_at ? { at: r.confirmed_at.toISOString(), by: r.confirmed_by!, how: r.confirmed_how! } : null,
   };
 }
 

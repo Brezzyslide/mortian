@@ -14,7 +14,10 @@ interface School {
   recordedBy: string;
   recordedAt: string;
   paid: { at: string; by: string; transferReference: string } | null;
+  confirmed: { at: string; by: string; how: string } | null;
 }
+
+type AppDetails = { details?: { schoolBank?: { bankName: string; accountNumber: string; accountName: string } } };
 
 const EMPTY = { schoolName: '', studentName: '', termLabel: '', bankName: '', accountNumber: '', accountName: '' };
 const FIELDS: [keyof typeof EMPTY, string][] = [
@@ -36,6 +39,14 @@ export function SchoolPanel({ reference, status }: { reference: string; status: 
   const [form, setForm] = useState(EMPTY);
   const [editing, setEditing] = useState(false);
   const [transfer, setTransfer] = useState('');
+  const [how, setHow] = useState('');
+  // What the customer typed in their application: shown beside the recorded details, never paid as is.
+  const app = useLoad(
+    () =>
+      api<AppDetails>(`/admin/lending/accounts/${reference}/application`).catch((): AppDetails => ({})),
+    [reference],
+  );
+  const entered = app.data?.details?.schoolBank;
   const action = useAction();
   const school = s.data?.school ?? null;
   const editable = ['applied', 'approved'].includes(status) && can('underwriter');
@@ -56,11 +67,39 @@ export function SchoolPanel({ reference, status }: { reference: string; status: 
               </tr>
             ))}
             <tr>
+              <th>Confirmed with the school</th>
+              <td>{school.confirmed ? `${dateTime(school.confirmed.at)}: ${school.confirmed.how}` : 'Not yet. Payment is blocked until someone other than the recorder confirms it.'}</td>
+            </tr>
+            <tr>
               <th>Paid</th>
               <td>{school.paid ? `${dateTime(school.paid.at)}, transfer ${school.paid.transferReference}` : handedOver ? 'Not yet: record the transfer below' : 'After handover'}</td>
             </tr>
           </tbody>
         </table>
+      )}
+      {entered && (
+        <p className="muted">
+          Customer-entered in the application: {entered.bankName} {entered.accountNumber}, {entered.accountName}{' '}
+          <span className="badge warn">customer-entered</span>
+          {school && school.accountNumber !== entered.accountNumber && <strong> Differs from the recorded account.</strong>}
+        </p>
+      )}
+      {school && !school.confirmed && !school.paid && can('underwriter', 'finance', 'manager') && (
+        <form
+          className="row"
+          style={{ marginTop: 12 }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const ok = await action.run(() => api(`/admin/lending/accounts/${reference}/school/confirm`, { body: { how } }));
+            if (ok) (setHow(''), s.reload());
+          }}
+        >
+          <label>
+            How you confirmed the account with the school itself (not the customer)
+            <input value={how} onChange={(e) => setHow(e.target.value)} placeholder="Called the bursar on the number on the school website" required minLength={10} />
+          </label>
+          <button disabled={action.busy}>Confirm school account</button>
+        </form>
       )}
       {editable && !editing && (
         <button className="link" onClick={() => (setForm(school ? { ...EMPTY, ...Object.fromEntries(FIELDS.map(([k]) => [k, school[k]])) } : EMPTY), setEditing(true))}>
@@ -90,7 +129,7 @@ export function SchoolPanel({ reference, status }: { reference: string; status: 
           </button>
         </form>
       )}
-      {school && !school.paid && handedOver && can('finance') && (
+      {school && school.confirmed && !school.paid && handedOver && can('finance') && (
         <form
           className="row"
           style={{ marginTop: 12 }}

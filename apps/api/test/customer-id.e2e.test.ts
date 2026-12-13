@@ -24,6 +24,7 @@ const config = loadConfig({
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   REQUIRE_SIGNED_CONTRACT: 'false',
+  REQUIRE_APPLICATION: 'false', // in-app application covered in applications.e2e
   REQUIRE_BVN: 'false',
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-id-check-secret-1',
 });

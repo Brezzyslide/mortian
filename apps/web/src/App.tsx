@@ -3,6 +3,7 @@ import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { nativeLocation } from './platform';
 import { BvnForm, useBvn } from './Bvn';
+import { ApplicationForm, ApplicationStatus } from './Application';
 import { shrinkImage } from './shrink';
 import { CopyButton, date, ErrorBox, Figure, naira, useAction } from './ui';
 import { DeliveryView, SendParcel } from './Deliveries';
@@ -499,14 +500,7 @@ function Apply({ go }: { go: (p: string) => void }) {
           <h2>{chosen.name}</h2>
           <p>{chosen.summary}</p>
           <p className="small muted">Our team sets your price and terms after review. You see everything before you sign.</p>
-          <button
-            disabled={a.busy}
-            onClick={() =>
-              void a.run(async () => setDone(await api('/me/applications', { body: { productCode: chosen.productCode } })))
-            }
-          >
-            Send application
-          </button>
+          <ApplicationForm productCode={chosen.productCode} onDone={setDone} />
           <button className="link" onClick={() => setChosen(null)}>
             Choose something else
           </button>
@@ -558,6 +552,7 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
         <span className={`badge ${s.tone}`}>{s.label}</span>
       </div>
       <p>{s.explain}</p>
+      {st.status === 'applied' && <ApplicationStatus reference={st.reference} />}
       {st.isPlaceholderTerms && <div className="warn">Test terms. This is not a real agreement.</div>}
       {st.arrears && (
         <div className={`panel ${st.status === 'in_arrears' ? 'warn-panel' : 'bad-panel'}`} role="alert">

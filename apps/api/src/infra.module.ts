@@ -25,7 +25,7 @@ import {
 } from '@project/adapters';
 import { ContractsService } from '@project/contracts';
 import { DispatchService, OfficeCashCountService, OfficeCashService, PayoutService } from '@project/dispatch';
-import { ArrearsService, AssetService, BvnService, CollectionsService, CustomerDocumentService, IdentityCheckService, LendingService, SchoolFeeService } from '@project/finance';
+import { ArrearsService, AssetService, BvnService, CollectionsService, ApplicationService, CustomerDocumentService, IdentityCheckService, LendingService, SchoolFeeService } from '@project/finance';
 import { IdentityService, StaffAdminService } from '@project/identity';
 import { APP_CONFIG, type AppConfig } from './config.js';
 import { PushMessaging, vapidSender } from './notifications/push.js';
@@ -51,6 +51,7 @@ export interface InfraOverrides {
 
 export const DOCUMENTS = Symbol('DOCUMENTS');
 export const TEST_CLOCK = Symbol('TEST_CLOCK');
+export const APPLICATIONS = Symbol('APPLICATIONS');
 export const KYC_DOCUMENTS = Symbol('KYC_DOCUMENTS');
 
 /**
@@ -140,6 +141,7 @@ export class InfraModule implements OnApplicationShutdown {
       requireSignedContract: config.REQUIRE_SIGNED_CONTRACT,
       requireAsset: config.REQUIRE_ASSET_AT_HANDOVER,
       requireIdentityCheck: config.REQUIRE_ID_CHECK,
+      requireApplication: config.REQUIRE_APPLICATION,
     });
     const localStore = (sub: string) =>
       config.LOCAL_DOCUMENTS_DIR ? new FolderDocumentStore(join(config.LOCAL_DOCUMENTS_DIR, sub)) : new MemoryDocumentStore();
@@ -179,6 +181,7 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: KYC_DOCUMENTS, useValue: kycDocuments },
         { provide: CustomerDocumentService, useValue: new CustomerDocumentService(pool, kycDocuments, now, config.AUTH_FIELD_KEY) },
         { provide: IdentityCheckService, useValue: new IdentityCheckService(pool, now, messaging) },
+        { provide: APPLICATIONS, useValue: new ApplicationService(pool, now) },
         { provide: ContractsService, useValue: contracts },
         { provide: ArrearsService, useValue: new ArrearsService(pool, lending, messaging, now) },
         { provide: TEST_CLOCK, useValue: clock },
@@ -187,7 +190,7 @@ export class InfraModule implements OnApplicationShutdown {
         { provide: OfficeCashService, useValue: new OfficeCashService(pool, now) },
         { provide: OfficeCashCountService, useValue: new OfficeCashCountService(pool, now) },
       ],
-      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, BvnService, LendingService, ArrearsService, AssetService, SchoolFeeService, OfficeCashService, OfficeCashCountService, ContractsService, CustomerDocumentService, IdentityCheckService, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
+      exports: [TEST_CLOCK, APP_CONFIG, PG_POOL, MESSAGING, COLLECTIONS, IdentityService, StaffAdminService, CollectionsService, BvnService, LendingService, ArrearsService, AssetService, SchoolFeeService, OfficeCashService, OfficeCashCountService, ContractsService, CustomerDocumentService, IdentityCheckService, APPLICATIONS, DispatchService, PayoutService, CHECKOUT, PAYOUTS, DOCUMENTS, KYC_DOCUMENTS],
     };
   }
 

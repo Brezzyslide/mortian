@@ -452,6 +452,61 @@ describe('ID in a different name', () => {
   });
 });
 
+describe('loan application review', () => {
+  it('shows what the applicant gave, marks customer-entered bank details, reviews each part, and shows affordability without deciding', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('console.refresh', 'r');
+    const item = (state: string, note: string | null = null) => ({ state, note, reviewedAt: null });
+    handler = (url) => {
+      if (url === '/v1/auth/refresh') return { status: 200, body: { accessToken: jwt({ sub: 'uw', kind: 'staff', mfa: true, roles: ['underwriter'] }), refreshToken: 'r2' } };
+      if (url === '/v1/admin/lending/accounts/FA-000021')
+        return { status: 200, body: { reference: 'FA-000021', status: 'applied', productCode: 'school_fee_financing', credit: '0', customer: { fullName: 'Ada Okafor', phone: '+234 805 *** 0021' }, outstanding: { total: '0', principal: '0', interest: '0', penalty: '0', fees: '0' }, next: null, missed: { instalments: 0, amount: '0', daysOverdue: 0 }, arrears: null, schedule: [] } };
+      if (url === '/v1/admin/lending/accounts/FA-000021/application')
+        return {
+          status: 200,
+          body: {
+            reference: 'FA-000021', productCode: 'school_fee_financing', newerProfileVersion: null, frozenAt: null, complete: false,
+            profile: { version: 1, answers: { address: { line: '12 Ahmadu Bello Way', area: 'Mararaba', landmark: 'Motor park', lga: 'Karu', state: 'Nasarawa', yearsAtAddress: 3 }, work: { type: 'trader', name: 'Ada Provisions', years: 5 }, incomeBand: '150k_300k', rentBand: 'under_20k', otherLoans: [{ lender: 'Moniepoint', monthlyPaymentKobo: '1000000' }], repaymentSource: 'business_takings', repaymentSourceOther: null } },
+            details: { productCode: 'school_fee_financing', schoolName: 'Bright Future Academy', feeKobo: '15000000', schoolBank: { bankName: 'GTBank', accountNumber: '0123456789', accountName: 'Bright Future' } },
+            guarantors: [{ id: 'g1', name: 'Gbenga Okafor', phone: '+2348093334444', relationship: 'Brother', address: '4 Keffi Road', enteredBy: 'applicant' }],
+            declarations: { version: '2026-12-v1', truthful: '2026-12-14T09:00:00Z' },
+            items: { profile: item('pending'), details: item('pending'), guarantors: item('accepted') },
+            documents: [{ kind: 'school_invoice', state: 'missing' }],
+            missing: ['profile', 'details', 'school_invoice'],
+          },
+        };
+      if (url === '/v1/admin/lending/tiers/school_fee_financing') return { status: 200, body: { tiers: [{ tier: 'B', version: 1, is_placeholder: true, config: { frequency: 'daily', interestMethod: 'flat', assetPriceKobo: { min: '1000000', max: '500000000' }, bounds: {} } }] } };
+      if (url.startsWith('/v1/admin/lending/accounts/FA-000021/affordability'))
+        return { status: 200, body: { monthlyRepaymentKobo: '4000000', monthlyCommitmentsKobo: '3000000', incomeLowerEdgeKobo: '15000000', ratioBps: 4667, warn: true, thresholdBps: 4000 } };
+      if (url === '/v1/admin/lending/accounts/FA-000021/application/review') return { status: 200, body: {} };
+      if (url.endsWith('/guarantors')) return { status: 200, body: { guarantors: [] } };
+      if (url.endsWith('/documents')) return { status: 200, body: { documents: [] } };
+      return { status: 200, body: {} };
+    };
+    window.history.pushState({}, '', '/console/accounts/FA-000021');
+    render(<App />);
+    expect(await screen.findByText(/12 Ahmadu Bello Way, Mararaba/)).toBeInTheDocument();
+    expect(screen.getByText('₦150k–300k')).toBeInTheDocument();
+    expect(screen.getByText('Moniepoint ₦10,000.00/month')).toBeInTheDocument();
+    expect(screen.getAllByText('customer-entered').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Still to accept: Applicant details, Product details, School's bill/)).toBeInTheDocument();
+    // A rejection needs a note.
+    expect(screen.getByRole('button', { name: 'Reject Product details' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Note on Product details'), 'The fee on the bill is different');
+    await user.click(screen.getByRole('button', { name: 'Reject Product details' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000021/application/review']).toEqual({ item: 'details', decision: 'rejected', note: 'The fee on the bill is different' }));
+    await user.click(screen.getByRole('button', { name: 'Accept Applicant details' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000021/application/review']).toEqual({ item: 'profile', decision: 'accepted', note: null }));
+    // Affordability beside the approval form: a warning, not a decision.
+    await user.selectOptions(screen.getByLabelText('Tier'), 'B');
+    await user.type(screen.getByLabelText('School fees (₦)'), '150000');
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent('47% of the lowest income in their band');
+    expect(note).toHaveTextContent('Above 40%: check they can afford it.');
+    expect(screen.getByRole('button', { name: /Approve/ })).toBeEnabled();
+  });
+});
+
 describe('approve on a tier', () => {
   function setup() {
     sessionStorage.setItem('console.refresh', 'r');
@@ -799,6 +854,7 @@ describe('school fee accounts', () => {
     recordedBy: 'uw',
     recordedAt: '2026-11-20T10:00:00Z',
     paid: null,
+    confirmed: null as null | { at: string; by: string; how: string },
   };
 
   function renderSchool(roles: string[], status: string, school: typeof SCHOOL | null) {
@@ -816,6 +872,9 @@ describe('school fee accounts', () => {
           },
         };
       if (url === '/v1/admin/lending/accounts/FA-000009/school' && init?.method === 'POST') return { status: 200, body: { school: SCHOOL } };
+      if (url === '/v1/admin/lending/accounts/FA-000009/school/confirm') return { status: 200, body: { school: { ...SCHOOL, confirmed: { at: '2026-12-02T08:00:00Z', by: 'me', how: 'Called the bursar' } } } };
+      if (url === '/v1/admin/lending/accounts/FA-000009/application')
+        return { status: 200, body: { details: { schoolBank: { bankName: 'Sandbox Bank', accountNumber: '1111111111', accountName: 'Tolu Parent' } } } };
       if (url === '/v1/admin/lending/accounts/FA-000009/school/paid') return { status: 200, body: { school: { ...SCHOOL, paid: { at: '2026-12-02T09:00:00Z', by: 'me', transferReference: 'TRF-1' } } } };
       if (url === '/v1/admin/lending/accounts/FA-000009/school') return { status: 200, body: { school } };
       if (url.includes('/guarantors')) return { status: 200, body: { guarantors: [] } };
@@ -849,7 +908,16 @@ describe('school fee accounts', () => {
     expect(await screen.findByText('After handover')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Record payment to the school' })).toBeNull();
     cleanup();
+    // Not confirmed with the school: no payment form, a confirmation form instead.
     renderSchool(['finance'], 'active', SCHOOL);
+    expect(await screen.findByText(/Payment is blocked until someone other than the recorder confirms it/)).toBeInTheDocument();
+    expect(screen.getByText(/Differs from the recorded account/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Bank transfer reference')).toBeNull();
+    await user.type(screen.getByLabelText(/How you confirmed the account/), 'Called the bursar on the number on the school website');
+    await user.click(screen.getByRole('button', { name: 'Confirm school account' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000009/school/confirm']).toEqual({ how: 'Called the bursar on the number on the school website' }));
+    cleanup();
+    renderSchool(['finance'], 'active', { ...SCHOOL, confirmed: { at: '2026-12-02T08:00:00Z', by: 'other', how: 'Called the bursar' } });
     await user.type(await screen.findByLabelText('Bank transfer reference'), 'TRF-1');
     await user.click(screen.getByRole('button', { name: 'Record payment to the school' }));
     await waitFor(() => expect(bodies['POST /v1/admin/lending/accounts/FA-000009/school/paid']).toEqual({ transferReference: 'TRF-1' }));

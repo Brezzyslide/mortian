@@ -7,6 +7,7 @@ import { ErrorBox, Notice, Page, Status, useAction, useLoad } from '../component
 import { bps, dateTime, naira, toKobo } from '../format';
 import { AssetPanel } from './Assets';
 import { DocumentsPanel } from './DocumentsPanel';
+import { AffordabilityLine, ApplicationPanel } from './ApplicationPanel';
 import { NoticesPanel } from './NoticesPanel';
 import { SchoolPanel } from './SchoolPanel';
 import { CompanyDeliveryPanel } from './CompanyDeliveryPanel';
@@ -128,6 +129,7 @@ export function Account() {
             </div>
           )}
 
+          {['applied', 'approved'].includes(st.status) && <ApplicationPanel reference={reference} />}
           {['applied', 'approved', 'contracted', 'deposit_paid'].includes(st.status) && <DocumentsPanel reference={reference} />}
           {st.status === 'applied' && can('underwriter') && <ApproveForm st={st} onDone={reload} />}
           {['applied', 'approved', 'contracted'].includes(st.status) && <GuarantorsPanel reference={reference} status={st.status} />}
@@ -309,6 +311,7 @@ function ApproveForm({ st, onDone }: { st: Statement; onDone: () => void }) {
             <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="1,500,000" required />
           </label>
         </div>
+        <AffordabilityLine reference={st.reference} tier={tierCode} price={price} />
         {tier && (
           <>
             <p className="muted">
