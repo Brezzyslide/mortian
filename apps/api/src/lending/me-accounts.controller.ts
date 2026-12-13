@@ -2,7 +2,7 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, HttpCode,
 import { z } from 'zod';
 import pg from 'pg';
 import { PRODUCT_INFO } from '@project/domain';
-import { BvnService, CollectionsError, CollectionsService, LendingService, type RepaymentAccountState } from '@project/finance';
+import { BvnService, CollectionsError, CollectionsService, IdentityCheckService, LendingService, type RepaymentAccountState } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
 import { Auth, Public } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
@@ -64,6 +64,7 @@ export class MeAccountsController {
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(BvnService) private readonly bvn: BvnService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(IdentityCheckService) private readonly identity: IdentityCheckService,
   ) {}
 
   /** Products a customer can apply for right now. */
@@ -116,6 +117,7 @@ export class MeAccountsController {
     if ((this.config.REQUIRE_BVN || this.collections.needsBvn) && !(await this.bvn.summary(auth.sub))) {
       throw new ConflictException({ error: 'bvn_required', message: 'Add your BVN and bank account before applying.' });
     }
+    await this.identity.assertCanApply(auth.sub);
     // One open application per product; a person-level advisory lock closes the double-tap race.
     const client = await this.pool.connect();
     let fa: { id: string; reference: string };

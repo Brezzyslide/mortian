@@ -15,7 +15,7 @@ import { ZoneErrorFilter, ZonesController } from './dispatch/zones.controller.js
 import { PayoutErrorFilter, PayoutsController } from './dispatch/payouts.controller.js';
 import { CustomersController } from './customers/customers.controller.js';
 import { TestClockController } from './dev/test-clock.controller.js';
-import { DocumentErrorFilter, DocumentsController } from './documents/documents.controller.js';
+import { DocumentErrorFilter, DocumentsController, IdentityCheckErrorFilter } from './documents/documents.controller.js';
 import { BvnErrorFilter, KycController } from './customers/kyc.controller.js';
 import { ContractErrorFilter, ContractsAdminController, SigningController } from './contracts/contracts.controller.js';
 import { InfraModule, type InfraOverrides } from './infra.module.js';
@@ -74,6 +74,7 @@ export class AppModule {
         { provide: APP_FILTER, useClass: SchoolFeeErrorFilter },
         { provide: APP_FILTER, useClass: OfficeCashErrorFilter },
         { provide: APP_FILTER, useClass: DocumentErrorFilter },
+        { provide: APP_FILTER, useClass: IdentityCheckErrorFilter },
         { provide: APP_FILTER, useClass: OnboardingErrorFilter },
         { provide: APP_FILTER, useClass: ZoneErrorFilter },
         { provide: APP_FILTER, useClass: BvnErrorFilter },

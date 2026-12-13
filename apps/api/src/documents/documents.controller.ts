@@ -20,7 +20,7 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import pg from 'pg';
-import { CustomerDocumentService, DOCUMENT_KINDS, DocumentError } from '@project/finance';
+import { CustomerDocumentService, DOCUMENT_KINDS, DocumentError, IdentityCheckError, IdentityCheckService } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
 import { Auth, StaffRoles } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
@@ -37,12 +37,20 @@ const STATUS: Record<DocumentError['code'], number> = {
   own_document: HttpStatus.FORBIDDEN,
   invalid_details: HttpStatus.UNPROCESSABLE_ENTITY,
   camera_required: HttpStatus.UNPROCESSABLE_ENTITY,
+  name_mismatch: HttpStatus.FORBIDDEN,
 };
 
 @Catch(DocumentError)
 export class DocumentErrorFilter implements ExceptionFilter {
   catch(err: DocumentError, host: ArgumentsHost): void {
     host.switchToHttp().getResponse<Response>().status(STATUS[err.code] ?? 400).json({ error: err.code, message: err.message });
+  }
+}
+
+@Catch(IdentityCheckError)
+export class IdentityCheckErrorFilter implements ExceptionFilter {
+  catch(err: IdentityCheckError, host: ArgumentsHost): void {
+    host.switchToHttp().getResponse<Response>().status(HttpStatus.CONFLICT).json({ error: err.code, message: err.message });
   }
 }
 
@@ -57,14 +65,33 @@ const Meta = z.object({
   'x-capture-at': z.iso.datetime({ offset: true }).optional(),
   'x-capture-lat': z.coerce.number().min(-90).max(90).optional(),
   'x-capture-lng': z.coerce.number().min(-180).max(180).optional(),
+  /** The name as printed on an ID, percent-encoded (encodeURIComponent) so accented names survive a header. */
+  'x-document-name': z
+    .string()
+    .max(600)
+    .transform((v, ctx) => {
+      try {
+        return decodeURIComponent(v);
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'x-document-name must be percent-encoded' });
+        return z.NEVER;
+      }
+    })
+    .optional(),
 });
-const Review = z.object({ decision: z.enum(['accepted', 'rejected']), note: z.string().trim().max(500).nullable().optional() });
+export const Review = z.object({
+  decision: z.enum(['accepted', 'rejected']),
+  note: z.string().trim().max(500).nullable().optional(),
+  /** Accepting an ID whose name does not match: managers only, with this reason. */
+  nameOverrideReason: z.string().trim().max(500).nullable().optional(),
+});
 
 @Controller()
 export class DocumentsController {
   constructor(
     @Inject(CustomerDocumentService) private readonly docs: CustomerDocumentService,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject(IdentityCheckService) private readonly identity: IdentityCheckService,
   ) {}
 
   /** The raw file is the body (image/jpeg, image/png or application/pdf, up to 8 MB). */
@@ -79,13 +106,34 @@ export class DocumentsController {
       m['x-capture-at'] !== undefined || m['x-capture-lat'] !== undefined || m['x-capture-lng'] !== undefined
         ? { at: new Date(m['x-capture-at'] ?? NaN), lat: m['x-capture-lat'] ?? NaN, lng: m['x-capture-lng'] ?? NaN }
         : null;
-    return this.docs.upload(auth.sub, kind, body, { number: m['x-document-number'] ?? null, expiresOn: m['x-document-expires'] ?? null, capture });
+    return this.docs.upload(auth.sub, kind, body, {
+      number: m['x-document-number'] ?? null,
+      expiresOn: m['x-document-expires'] ?? null,
+      capture,
+      nameOnDocument: m['x-document-name'] ?? null,
+    });
   }
 
   @Get('me/documents')
   async mine(@Auth() auth: AccessClaims) {
     if (auth.kind !== 'customer') throw new ForbiddenException();
     return { documents: await this.docs.forPerson(auth.sub) };
+  }
+
+  /** The customer's own ID checklist. */
+  @Get('me/identity')
+  async myIdentity(@Auth() auth: AccessClaims) {
+    if (auth.kind !== 'customer') throw new ForbiddenException();
+    return this.identity.status(auth.sub);
+  }
+
+  /** The account holder's ID checklist with their names side by side, for underwriting. */
+  @StaffRoles('underwriter', 'manager')
+  @Get('admin/lending/accounts/:reference/identity')
+  async identityForAccount(@Param('reference') reference: string) {
+    const { rows } = await this.pool.query<{ person_id: string }>('SELECT person_id FROM finance_account WHERE reference = $1', [reference]);
+    if (!rows[0]) throw new NotFoundException();
+    return this.identity.status(rows[0].person_id);
   }
 
   /** The documents of the account holder, for underwriting. */
@@ -116,6 +164,9 @@ export class DocumentsController {
   @HttpCode(200)
   async review(@Param('id') id: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     const b = parseBody(Review, body);
-    return this.docs.review(parseBody(z.uuid(), id), auth.sub, b.decision, b.note ?? null);
+    return this.docs.review(parseBody(z.uuid(), id), auth.sub, b.decision, b.note ?? null, {
+      reviewerRoles: auth.roles,
+      overrideReason: b.nameOverrideReason ?? null,
+    });
   }
 }

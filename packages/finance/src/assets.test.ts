@@ -38,7 +38,7 @@ beforeAll(async () => {
   staffA = p.rows[0].id;
   staffB = p.rows[1].id;
   // requireAsset defaults to true: these tests run handover the way production does.
-  const l = new LendingService(db.pool, clock, { requireSignedContract: false });
+  const l = new LendingService(db.pool, clock, { requireSignedContract: false, requireIdentityCheck: false });
   for (const [tier, config] of Object.entries(WEEKLY_TIERS)) {
     await l.publishTier('motorcycle_ride_to_own', tier, config, { actorId: null, isPlaceholder: true });
   }
@@ -46,7 +46,7 @@ beforeAll(async () => {
 afterAll(async () => db?.drop());
 beforeEach(() => {
   today = '2026-12-01';
-  lending = new LendingService(db.pool, clock, { requireSignedContract: false });
+  lending = new LendingService(db.pool, clock, { requireSignedContract: false, requireIdentityCheck: false });
   arrears = new ArrearsService(db.pool, lending, new SandboxMessaging(), clock);
   assets = new AssetService(db.pool, clock);
   collections = new CollectionsService(db.pool, provider);

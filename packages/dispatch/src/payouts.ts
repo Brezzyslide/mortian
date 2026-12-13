@@ -16,6 +16,7 @@ export class PayoutError extends Error {
   constructor(
     readonly code:
       | 'not_a_rider'
+      | 'id_expired'
       | 'not_configured'
       | 'account_not_found'
       | 'no_bank_account'
@@ -165,6 +166,10 @@ export class PayoutService {
       [personId],
     )).rows[0];
     if (!rider) throw new PayoutError('not_a_rider');
+    // An expired ID blocks a new payout account (the same rule as new loan applications), so a
+    // stolen phone cannot redirect earnings while the owner's ID is out of date.
+    const expired = (await this.pool.query<{ expired: boolean }>('SELECT person_id_expired($1, $2::date) AS expired', [personId, lagosDay(this.clock())])).rows[0]?.expired;
+    if (expired) throw new PayoutError('id_expired', 'Your ID has expired. Upload your renewed ID before changing your bank account.');
     if (!/^\d{10}$/.test(accountNumber)) throw new PayoutError('account_not_found', 'Account numbers have 10 digits');
     const bank = (await this.payouts.banks()).find((b) => b.code === bankCode);
     if (!bank) throw new PayoutError('account_not_found', 'Choose your bank from the list');

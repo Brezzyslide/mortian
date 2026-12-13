@@ -91,6 +91,22 @@ describe('bank accounts', () => {
     await expect(svc.requestInstant(odd.id)).rejects.toMatchObject({ code: 'bank_account_rejected' });
   });
 
+  it('an expired ID blocks a new bank account until a renewed ID is accepted; payouts to the current one are not touched', async () => {
+    const r = await withAccount('Tunde Rider', 0n);
+    const lic = (
+      await db.pool.query(
+        `INSERT INTO customer_document (person_id, kind, content_type, size_bytes, sha256, storage_key, expires_on, name_on_document)
+         VALUES ($1, 'drivers_licence', 'image/jpeg', 10, $2, $3, '2026-11-29', 'Tunde Rider') RETURNING id`,
+        [r.id, 'e'.repeat(63) + String(n % 10), `kyc/${r.id}/l.jpg`],
+      )
+    ).rows[0].id;
+    await db.pool.query(`UPDATE customer_document SET status = 'accepted', reviewed_by = $2, reviewed_at = $3 WHERE id = $1`, [lic, staff, now]);
+    const acct = String(1_000_000_000 + ++n);
+    provider.openAccount('999', acct, 'Tunde Rider');
+    await expect(svc.linkBankAccount(r.id, '999', acct)).rejects.toMatchObject({ code: 'id_expired' });
+    expect((await svc.bankAccount(r.id))!.accountNumberMasked).toBe(`******${r.acct.slice(-4)}`);
+  });
+
   it('an unknown account number is refused before anything is saved', async () => {
     const r = await rider('Ade Rider', 0n);
     await expect(svc.linkBankAccount(r.id, '999', '0000000000')).rejects.toMatchObject({ code: 'account_not_found' });

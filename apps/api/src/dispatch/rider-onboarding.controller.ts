@@ -49,7 +49,7 @@ const Vehicle = z.object({
   colour: text(3, 30),
   hasBox: z.boolean(),
 });
-const Review = z.object({ decision: z.enum(['accepted', 'rejected']), note: z.string().trim().max(500).nullable().optional() });
+const Review = z.object({ decision: z.enum(['accepted', 'rejected']), note: z.string().trim().max(500).nullable().optional(), nameOverrideReason: z.string().trim().max(500).nullable().optional() });
 /** What dispatch staff may open: a rider's licence and bike documents, nothing else of theirs. */
 const RIDER_KINDS = new Set([
   'drivers_licence',
@@ -135,7 +135,7 @@ export class RiderOnboardingController {
     const did = parseBody(z.uuid(), id);
     await this.riderDoc(pid, did);
     const b = parseBody(Review, body);
-    const document = await this.docs.review(did, auth.sub, b.decision, b.note ?? null);
+    const document = await this.docs.review(did, auth.sub, b.decision, b.note ?? null, { reviewerRoles: auth.roles, overrideReason: b.nameOverrideReason ?? null });
     const restored = b.decision === 'accepted' ? await this.dispatch.onboarding.restoreIfComplete(pid) : false;
     return { document, restored };
   }

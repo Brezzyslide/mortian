@@ -310,6 +310,9 @@ function VehicleStep({ current, onDone }: { current: Onboarding['vehicle']; onDo
 
 function PaperStep({ kind, number, hint, onDone }: { kind: ItemKey; number: boolean; hint: string; onDone: () => void }) {
   const [num, setNum] = useState('');
+  const [name, setName] = useState('');
+  // A licence is also an ID: staff compare the name printed on it with the rider's.
+  const printedName = kind === 'drivers_licence';
   const [expires, setExpires] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const a = useAction();
@@ -322,6 +325,7 @@ function PaperStep({ kind, number, hint, onDone }: { kind: ItemKey; number: bool
           await uploadFile(`/me/documents?kind=${kind}`, await shrinkImage(file), {
             'x-document-expires': expires,
             ...(number ? { 'x-document-number': num } : {}),
+            ...(printedName ? { 'x-document-name': encodeURIComponent(name) } : {}),
           });
           onDone();
         });
@@ -332,6 +336,12 @@ function PaperStep({ kind, number, hint, onDone }: { kind: ItemKey; number: bool
         <label>
           Number on the document
           <input value={num} onChange={(e) => setNum(e.target.value.toUpperCase())} autoComplete="off" required />
+        </label>
+      )}
+      {printedName && (
+        <label>
+          Your name exactly as printed on it
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" required />
         </label>
       )}
       <label>

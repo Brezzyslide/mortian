@@ -55,6 +55,7 @@ The customer sees the school, pupil and term, and when we paid it; never the sch
 
 ## Approval
 
+- The customer's ID check must be complete first (`409 identity_incomplete` or `id_expired`); see customer-app.md, "ID check before a loan". Staff see it at `GET /v1/admin/lending/accounts/:reference/identity`.
 - Within the tier's bounds: the underwriter approves directly.
 - Outside: the underwriter's request becomes a pending **approval request** (reason required). A manager confirms it **from their own session**. The database refuses a snapshot where the second approver is the requester.
 - Approved terms are copied into an immutable `term_snapshot`. The schedule (and, in Phase 2, the contract) is generated from it.

@@ -9,3 +9,4 @@ export * from './documents.js';
 export * from './school-fees.js';
 export * from './apr.js';
 export * from './bvn.js';
+export * from './identity-check.js';

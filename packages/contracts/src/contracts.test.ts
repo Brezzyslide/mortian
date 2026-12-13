@@ -22,7 +22,7 @@ const clock = () => now;
 let messaging: SandboxMessaging;
 let docs: MemoryDocumentStore;
 let contracts: ContractsService;
-const lending = () => new LendingService(db.pool, clock); // default: signed contract required
+const lending = () => new LendingService(db.pool, clock, { requireIdentityCheck: false }); // default: signed contract required
 let underwriter: string;
 let manager: string;
 let n = 0;

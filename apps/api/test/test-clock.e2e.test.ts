@@ -29,6 +29,7 @@ const base = {
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   REQUIRE_SIGNED_CONTRACT: 'false',
+  REQUIRE_ID_CHECK: 'false',
   REQUIRE_BVN: 'false', // BVN at application is covered in bvn.e2e
   REQUIRE_ASSET_AT_HANDOVER: 'false',
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-clock-secret-1',
