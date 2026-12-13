@@ -53,6 +53,44 @@ School fees finance no asset. The approved "price" is the fee.
 
 The customer sees the school, pupil and term, and when we paid it; never the school's bank details.
 
+## Applications
+
+Customers apply in the app with everything staff need (`ApplicationService`, packages/finance/src/applications.ts). Nothing is created until the whole form passes.
+
+**What every applicant gives**, asked once and reused (`applicant_profile`, a new immutable version on each change). On a later application they are shown their details and confirm "still correct?"; the version they confirmed is sent, and a stale one is refused (`409 profile_changed`).
+
+| Part | Stored |
+|---|---|
+| Home address | street, area, landmark, LGA, state, years there |
+| Work | employed, self-employed, trader, rider, student, other; employer or business (not needed for student or other); years |
+| Monthly income | band: under ₦50k, ₦50k–150k, ₦150k–300k, ₦300k–600k, over ₦600k |
+| Commitments | rent band (none, under ₦20k, ₦20k–50k, ₦50k–100k, over ₦100k); up to 5 other loans, each lender and monthly payment in kobo |
+| How they will repay | salary, business takings, dispatch earnings, family support, other (with a few words) |
+
+Income and rent are text codes, never numbers. Every amount the applicant types (price, fee, loan payment) is whole kobo, sent as a string.
+
+**Each application** (`loan_application`) adds:
+
+| Product | Details | Documents |
+|---|---|---|
+| Motorcycle ride-to-own | years riding; dispatch, own business or personal | accepted, current driver's licence (the person's) |
+| Phone financing | make, model, storage, price, seller and seller's phone | seller's quote or invoice |
+| Buy and deliver | item, price, seller and seller's phone | seller's quote or invoice |
+| School fees | school name and address, pupil, class, term, fee, school's bank account | the school's fee bill |
+| Business equipment | item, supplier and phone, quoted price, business name and activity, CAC number if registered, supplier's bank account (optional) | supplier's quote; CAC certificate if a CAC number is given |
+
+plus one to three guarantors (name, phone, relationship, address; not the applicant's own phone) and three declarations, ticked and timestamped with their wording version (`DECLARATIONS_VERSION`). Product documents are uploaded with `?application=<reference>` and belong to that application only.
+
+**Review.** Staff accept or reject three parts (applicant details, product details, guarantors) with a reason the applicant sees; documents are reviewed as before. Decisions are append-only (`loan_application_review`) and tied to the version reviewed: when the applicant changes a part, an earlier decision on it stops counting. The applicant can change only parts that are not accepted. Staff cannot review their own application.
+
+**Approval** needs every part and document accepted (`409 application_incomplete`; `application_missing` for accounts with no in-app application, e.g. opened before this change). Approval freezes the application in the same transaction, and the database refuses any later change. The agreement takes the borrower's address from the frozen application (`{{borrower.address}}`), so later edits to their details never reach it.
+
+**Affordability**, beside the approval form: the proposed repayment as a monthly amount (instalment × 30 for daily, × 52/12 for weekly) plus stated rent (top of the band) and loan payments, over the bottom of the income band. Above 40% (`AFFORDABILITY_WARN_BPS`, an open decision) it shows a warning; with the under-₦50k band there is nothing to divide by and it always warns. It never approves or declines.
+
+**Customer-entered bank details** (school, supplier) are shown to staff marked "customer-entered". A school is paid only to the account staff recorded *and* someone other than the recorder confirmed with the school itself, saying how (`POST …/school/confirm`). Recording the details again clears the confirmation, and the database refuses a payment without one. There is no supplier payment path yet; supplier details are shown for reference.
+
+`REQUIRE_APPLICATION` (default `true`) can only be turned off in development and test, where one-tap applications without the form still work.
+
 ## Approval
 
 - The customer's ID check must be complete first (`409 identity_incomplete` or `id_expired`); see customer-app.md, "ID check before a loan". Staff see it at `GET /v1/admin/lending/accounts/:reference/identity`.

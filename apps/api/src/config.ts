@@ -96,6 +96,11 @@ const schema = z
       .enum(['true', 'false'])
       .default('true')
       .transform((v) => v === 'true'),
+    /** Loan approval needs the in-app application with every part accepted (see ApplicationService). Only development and test may turn it off. */
+    REQUIRE_APPLICATION: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
     /** A BVN (and its linked bank account) before any application. Only development and test may turn it off. */
     REQUIRE_BVN: z
       .enum(['true', 'false'])
@@ -129,6 +134,9 @@ const schema = z
     }
     if (c.APP_ENV !== 'test' && c.APP_ENV !== 'development' && !c.REQUIRE_SIGNED_CONTRACT) {
       ctx.addIssue({ code: 'custom', path: ['REQUIRE_SIGNED_CONTRACT'], message: 'can only be false in development or test' });
+    }
+    if (c.APP_ENV !== 'test' && c.APP_ENV !== 'development' && !c.REQUIRE_APPLICATION) {
+      ctx.addIssue({ code: 'custom', path: ['REQUIRE_APPLICATION'], message: 'can only be false in development or test' });
     }
     if (c.APP_ENV !== 'test' && c.APP_ENV !== 'development' && !c.REQUIRE_ID_CHECK) {
       ctx.addIssue({ code: 'custom', path: ['REQUIRE_ID_CHECK'], message: 'can only be false in development or test' });

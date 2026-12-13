@@ -20,6 +20,7 @@ const tokens: Record<string, string> = {};
 const config = loadConfig({
   APP_ENV: 'test',
   REQUIRE_ID_CHECK: 'false', // ID check covered in customer-id.e2e
+  REQUIRE_APPLICATION: 'false', // in-app application covered in applications.e2e
   DATABASE_URL: process.env.DATABASE_URL,
   AUTH_JWT_SECRET: randomBytes(32).toString('base64'),
   AUTH_OTP_PEPPER: randomBytes(32).toString('base64'),
@@ -199,6 +200,13 @@ describe.each(CASES)('$product from application to paid off', ({ product, priceK
       // the fee is now owed to the school; finance records the transfer, once
       await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('uw')).send({ transferReference: 'TRF-0001' }).expect(403);
       await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('fin')).send({ transferReference: 'x' }).expect(400);
+      // Not until someone other than the recorder has confirmed the account with the school.
+      const unconfirmed = await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('fin')).send({ transferReference: 'TRF-0001' }).expect(409);
+      expect(unconfirmed.body.error).toBe('not_confirmed');
+      expect((await http.post(`/v1/admin/lending/accounts/${ref}/school/confirm`).set(as('uw')).send({ how: 'Called the bursar myself' }).expect(403)).body.error).toBe('same_person');
+      await http.post(`/v1/admin/lending/accounts/${ref}/school/confirm`).set(as('fin')).send({ how: 'short' }).expect(400);
+      const ok = await http.post(`/v1/admin/lending/accounts/${ref}/school/confirm`).set(as('fin')).send({ how: 'Called the bursar on the number on the school letterhead' }).expect(200);
+      expect(ok.body.school.confirmed.how).toMatch(/bursar/);
       const paid = await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('fin')).send({ transferReference: 'TRF-0001' }).expect(200);
       expect(paid.body.school.paid.transferReference).toBe('TRF-0001');
       const again = await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('fin')).send({ transferReference: 'TRF-0002' }).expect(409);
@@ -245,6 +253,7 @@ describe('school fees: one person cannot both set the bank details and record th
     const deposit = (20000000n * BigInt(r.body.terms.depositBps)) / 10000n;
     await http.post('/v1/admin/payments/sandbox/simulate').set(as('fin')).send({ accountNumber: a.body.repaymentAccount.accountNumber, amountKobo: deposit.toString() }).expect(200);
     await http.post(`/v1/admin/lending/accounts/${ref}/activate`).set(as('mgr')).send({}).expect(200);
+    await http.post(`/v1/admin/lending/accounts/${ref}/school/confirm`).set(as('mgr')).send({ how: 'Visited the school office and saw the account on their letterhead' }).expect(200);
     const same = await http.post(`/v1/admin/lending/accounts/${ref}/school/paid`).set(as('both')).send({ transferReference: 'TRF-0100' }).expect(403);
     expect(same.body.error).toBe('same_person');
     // a transfer reference cannot be used twice

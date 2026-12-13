@@ -2,7 +2,7 @@ import { renderAgreementPdf } from './pdf.js';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { DocumentStore, Messaging } from '@project/adapters';
 import { brand, formatNaira, kobo } from '@project/domain';
-import { aprOf, depositOf, financedPrincipalOf, generateSchedule, lagosDate, payeeOf, type SchoolPayee, type TermSet } from '@project/finance';
+import { ApplicationService, aprOf, depositOf, financedPrincipalOf, generateSchedule, lagosDate, payeeOf, type SchoolPayee, type TermSet } from '@project/finance';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { keyTerms, PLACEHOLDER_TEMPLATES, render, unknownPlaceholders, type Placeholder } from './template.js';
 
@@ -239,7 +239,9 @@ export class ContractsService {
           [fa.id],
         )
       ).rows[0];
-      const values = fieldValues(fa, terms, guarantors, lagosDate(this.clock()), assetDescription(fa.product_code, asset), school);
+      // The address as approved: the application is frozen at approval, so later edits do not reach the agreement.
+      const address = await new ApplicationService(this.pool, this.clock).approvedAddress(fa.id, tx);
+      const values = fieldValues({ ...fa, address }, terms, guarantors, lagosDate(this.clock()), assetDescription(fa.product_code, asset), school);
       let text: string;
       try {
         text = render(template.body, values);
@@ -720,7 +722,7 @@ function assetDescription(product: string, a: { make: string; model: string; id_
 }
 
 function fieldValues(
-  fa: { reference: string; full_name: string | null; phone: string | null },
+  fa: { reference: string; full_name: string | null; phone: string | null; address: string | null },
   terms: TermSet,
   guarantors: { full_name: string }[],
   issueDate: string,
@@ -740,6 +742,7 @@ function fieldValues(
     'contract.issueDate': issueDate,
     'borrower.name': fa.full_name ?? 'the borrower',
     'borrower.phone': fa.phone ?? '',
+    'borrower.address': fa.address ?? 'address not recorded',
     'asset.description': asset,
     'interest.apr': pct(aprOf(terms).aprBps),
     'asset.price': n(BigInt(terms.assetPriceKobo)),

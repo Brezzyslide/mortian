@@ -30,6 +30,7 @@ const base = {
   AUTH_FIELD_KEY: randomBytes(32).toString('base64'),
   REQUIRE_SIGNED_CONTRACT: 'false',
   REQUIRE_ID_CHECK: 'false',
+  REQUIRE_APPLICATION: 'false', // in-app application covered in applications.e2e
   REQUIRE_BVN: 'false', // BVN at application is covered in bvn.e2e
   REQUIRE_ASSET_AT_HANDOVER: 'false',
   COLLECTIONS_WEBHOOK_SECRET: 'e2e-clock-secret-1',

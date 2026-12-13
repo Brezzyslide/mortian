@@ -29,13 +29,50 @@ beforeEach(() => {
         uploads.push({ path, type: h['content-type']!, size: init.body.size, ...(Object.keys(extra).length ? { headers: extra } : {}) });
       }
       // Most tests are about other things: a BVN is on file unless a test says otherwise.
-      const r = handler(path, init) ?? (path === '/me/kyc/bvn' ? { status: 200, body: { bvn: BVN_ON_FILE } } : { status: 404, body: { error: 'not_found' } });
+      // ...and so are their applicant details, unless a test says otherwise.
+      const r =
+        handler(path, init) ??
+        (path === '/me/kyc/bvn'
+          ? { status: 200, body: { bvn: BVN_ON_FILE } }
+          : path === '/me/profile/applicant'
+            ? { status: 200, body: { profile: { version: 3, answers: APPLICANT } } }
+            : { status: 404, body: { error: 'not_found' } });
       return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status });
     }),
   );
 });
 
 const ME = { id: 'p1', kind: 'customer', phone: '+2348061234567', fullName: 'Bola Rider' };
+const APPLICANT = {
+  address: { line: '12 Ahmadu Bello Way', area: 'Mararaba', landmark: 'Motor park', lga: 'Karu', state: 'Nasarawa', yearsAtAddress: 3 },
+  work: { type: 'rider', name: 'Self', years: 2 },
+  incomeBand: '50k_150k',
+  rentBand: 'under_20k',
+  otherLoans: [],
+  repaymentSource: 'dispatch_earnings',
+  repaymentSourceOther: null,
+};
+
+/** Walks the application form: details still correct, the product, a guarantor, the declarations. */
+async function fillApplication(user: ReturnType<typeof userEvent.setup>, product: 'motorcycle' | 'phone') {
+  await user.click(await screen.findByRole('button', { name: 'Yes, still correct' }));
+  if (product === 'motorcycle') {
+    await user.type(screen.getByLabelText('Years riding a motorcycle'), '4');
+    await user.selectOptions(screen.getByLabelText('What the motorcycle is for'), 'dispatch');
+  } else {
+    for (const [label, value] of [['Phone make (e.g. Tecno)', 'Tecno'], ['Model', 'Spark 20'], ['Storage (e.g. 128GB)', '128GB'], ['Price (₦)', '450,000'], ['Seller or shop', 'Banex'], ["Seller's phone", '08031234567']]) {
+      await user.type(screen.getByLabelText(label!), value!);
+    }
+  }
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.type(screen.getByLabelText("Guarantor's full name"), 'Gbenga Okafor');
+  await user.type(screen.getByLabelText("Guarantor's phone"), '08093334444');
+  await user.type(screen.getByLabelText('How you know them'), 'Brother');
+  await user.type(screen.getByLabelText("Guarantor's address"), '4 Keffi Road');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  for (const box of screen.getAllByRole('checkbox')) await user.click(box);
+  await user.click(screen.getByRole('button', { name: 'Send application' }));
+}
 const BVN_ON_FILE = { bvnLast4: '8901', bankName: 'GTBank', accountLast4: '6789', accountName: 'BOLA RIDER', consentedAt: '2026-12-01T00:00:00Z' };
 
 const STATEMENT = {
@@ -102,10 +139,19 @@ describe('customer app', () => {
     // straight on to what they chose on the landing page, already selected
     expect(localStorage.getItem('app.refresh')).toBe('r'.repeat(40));
     expect(window.location.pathname).toBe('/app/apply');
-    await user.click(await screen.findByRole('button', { name: 'Send application' }));
+    await fillApplication(user, 'motorcycle');
     expect(await screen.findByRole('status')).toHaveTextContent('FA-000007');
     expect(screen.getByText(/Do not pay anything until your agreement is signed/)).toBeInTheDocument();
-    expect(calls.find((c) => c.path === '/me/applications')).toMatchObject({ auth: 'Bearer a1', body: { productCode: 'motorcycle_ride_to_own' } });
+    expect(calls.find((c) => c.path === '/me/applications')).toMatchObject({
+      auth: 'Bearer a1',
+      body: {
+        productCode: 'motorcycle_ride_to_own',
+        profileVersion: 3,
+        details: { yearsRiding: 4, use: 'dispatch' },
+        guarantors: [{ name: 'Gbenga Okafor', phone: '08093334444', relationship: 'Brother', address: '4 Keffi Road' }],
+        declarations: { truthful: true, creditCheck: true, termsRead: true },
+      },
+    });
   });
 
   it('an account at risk shows how much to pay, by when, and where', async () => {
@@ -212,7 +258,7 @@ describe('customer app', () => {
     window.history.pushState({}, '', '/app/apply?product=phone_financing');
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Before you apply: your BVN' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Send application' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Yes, still correct' })).toBeNull();
     await user.type(screen.getByLabelText('BVN'), '2234 5678 901');
     await user.selectOptions(await screen.findByLabelText('Your bank'), '058');
     await user.type(screen.getByLabelText(/Account number/), '0123456789');
@@ -220,8 +266,10 @@ describe('customer app', () => {
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Save BVN' }));
     await waitFor(() => expect(calls.find((c) => c.path === '/me/kyc/bvn' && c.method === 'PUT')?.body).toEqual({ bvn: '22345678901', bankCode: '058', accountNumber: '0123456789', consent: true }));
-    await user.click(await screen.findByRole('button', { name: 'Send application' }));
+    await fillApplication(user, 'phone');
     expect(await screen.findByRole('status')).toHaveTextContent('FA-000009');
+    // Naira typed with commas goes to the API as whole kobo, as text.
+    expect(calls.find((c) => c.path === '/me/applications' && c.method === 'POST')?.body).toMatchObject({ details: { priceKobo: '45000000' } });
   });
 
   it('a repayment account still opening, or refused, is explained on the account page with a way to retry', async () => {
@@ -253,7 +301,7 @@ describe('customer app', () => {
     window.history.pushState({}, '', '/app/apply');
     render(<App />);
     await user.click(await screen.findByText('Phone on instalments'));
-    await user.click(screen.getByRole('button', { name: 'Send application' }));
+    await fillApplication(user, 'phone');
     expect(await screen.findByRole('alert')).toHaveTextContent('You already have an open application (FA-000003).');
   });
 });
@@ -328,6 +376,52 @@ describe('before handover', () => {
     ]);
     // A licence has a back: now asked for.
     expect(screen.getByText('Back of your ID')).toBeInTheDocument();
+  });
+});
+
+describe('after applying', () => {
+  it('shows each part of the application, the reason for a rejection, and lets the applicant fix it and send the quote', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    uploads.length = 0;
+    const PHONE_DETAILS = { productCode: 'phone_financing', make: 'Tecno', model: 'Spark 20', storage: '128GB', priceKobo: '45000000', sellerName: 'Banex', sellerPhone: '+2348031234567' };
+    let app = {
+      reference: 'FA-000011',
+      productCode: 'phone_financing',
+      status: 'applied',
+      profile: { version: 3, answers: APPLICANT },
+      newerProfileVersion: null,
+      details: PHONE_DETAILS,
+      guarantors: [{ name: 'Gbenga', phone: '+2348093334444', relationship: 'Brother', address: '4 Keffi Road', enteredBy: 'applicant' }],
+      items: { profile: { state: 'accepted', note: null as string | null }, details: { state: 'rejected', note: 'The quote says 64GB' as string | null }, guarantors: { state: 'pending', note: null } },
+      documents: [{ kind: 'purchase_quote', state: 'missing', note: null }],
+      complete: false,
+    };
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/accounts/FA-000011') return { status: 200, body: { ...STATEMENT, reference: 'FA-000011', status: 'applied', arrears: null, missed: null, schedule: [] } };
+      if (path === '/me/applications/FA-000011' && init.method === 'PUT') {
+        app = { ...app, details: { ...PHONE_DETAILS, storage: '64GB' }, items: { ...app.items, details: { state: 'pending', note: null } } };
+        return { status: 200, body: app };
+      }
+      if (path === '/me/applications/FA-000011') return { status: 200, body: app };
+      if (path === '/me/documents?kind=purchase_quote&application=FA-000011') return { status: 201, body: { id: 'q1' } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/accounts/FA-000011');
+    render(<App />);
+    expect(await screen.findByText('The quote says 64GB')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fix this' }));
+    const storage = screen.getByLabelText('Storage (e.g. 128GB)');
+    expect(screen.getByLabelText('Price (₦)')).toHaveValue('450000');
+    await user.clear(storage);
+    await user.type(storage, '64GB');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.path === '/me/applications/FA-000011')?.body).toEqual({ details: { make: 'Tecno', model: 'Spark 20', storage: '64GB', priceKobo: '45000000', sellerName: 'Banex', sellerPhone: '+2348031234567' } }));
+    expect(screen.queryByText('The quote says 64GB')).toBeNull();
+    const quote = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9])], 'quote.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText("Seller's quote or invoice"), quote);
+    await waitFor(() => expect(uploads.map((u) => u.path)).toEqual(['/me/documents?kind=purchase_quote&application=FA-000011']));
   });
 });
 
@@ -912,7 +1006,7 @@ describe('landing and home', () => {
 
     await user.click(screen.getByRole('button', { name: /Motorcycle ride-to-own/ }));
     expect(window.location.pathname).toBe('/app/apply');
-    expect(await screen.findByRole('button', { name: 'Send application' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Yes, still correct' })).toBeInTheDocument();
   });
 
   it('home says so when nothing is open', async () => {

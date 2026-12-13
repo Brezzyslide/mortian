@@ -11,6 +11,9 @@ export const DOCUMENT_KINDS = [
   'other',
   'id_back',
   'id_selfie',
+  'purchase_quote',
+  'school_invoice',
+  'cac_certificate',
   'motorcycle_insurance',
   'vehicle_licence',
   'roadworthiness',
@@ -22,6 +25,8 @@ export const DOCUMENT_KINDS = [
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
+/** Belong to one loan application (a quote, a school's bill), not to the person. */
+export const APPLICATION_KINDS: readonly DocumentKind[] = ['purchase_quote', 'school_invoice', 'cac_certificate'];
 /** Proof of identity. Carries the name as printed, compared with the customer's other names. */
 export const ID_KINDS: readonly DocumentKind[] = ['national_id', 'drivers_licence', 'voters_card', 'passport'];
 /** Photos taken in the app's guided camera step, never chosen from the gallery. */
@@ -48,6 +53,8 @@ export interface UploadMeta {
   capture?: { at: Date; lat: number; lng: number } | null;
   /** IDs: the name exactly as printed. */
   nameOnDocument?: string | null;
+  /** Application documents: the customer's own open application it belongs to. */
+  financeAccountId?: string | null;
 }
 export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 /** Uploads a customer can have waiting for review at once; stops one account filling the bucket. */
@@ -101,13 +108,15 @@ export interface CustomerDocument {
   captureLng: number | null;
   nameOnDocument: string | null;
   nameOverrideReason: string | null;
+  financeAccountId: string | null;
 }
 
 const COLUMNS = `id, kind, content_type AS "contentType", size_bytes AS "sizeBytes", status, uploaded_at AS "uploadedAt",
                  reviewed_at AS "reviewedAt", review_note AS "reviewNote", replaced_at AS "replacedAt",
                  number_last4 AS "numberLast4", to_char(expires_on, 'YYYY-MM-DD') AS "expiresOn",
                  captured_at AS "capturedAt", capture_lat AS "captureLat", capture_lng AS "captureLng",
-                 name_on_document AS "nameOnDocument", name_override_reason AS "nameOverrideReason"`;
+                 name_on_document AS "nameOnDocument", name_override_reason AS "nameOverrideReason",
+                 finance_account_id AS "financeAccountId"`;
 
 const lagosDay = (d: Date) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10);
 
@@ -183,6 +192,15 @@ export class CustomerDocumentService {
 
     const pending = await this.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM customer_document WHERE person_id = $1 AND status = 'submitted'`, [personId]);
     if (pending.rows[0]!.n >= MAX_PENDING_DOCUMENTS) throw new DocumentError('too_many_pending', 'Wait for your documents to be reviewed before adding more');
+    const faId = meta.financeAccountId ?? null;
+    if (APPLICATION_KINDS.includes(kind) !== (faId !== null)) {
+      throw new DocumentError('invalid_details', faId ? 'Only a quote, school bill or CAC certificate belongs to an application' : 'Say which application this is for');
+    }
+    if (faId) {
+      const fa = await this.pool.query<{ status: string }>('SELECT status FROM finance_account WHERE id = $1 AND person_id = $2', [faId, personId]);
+      if (!fa.rows[0]) throw new DocumentError('not_found', 'Application not found');
+      if (fa.rows[0].status !== 'applied') throw new DocumentError('invalid_details', 'This application has been decided; documents can no longer be added');
+    }
     const dup = await this.pool.query('SELECT 1 FROM customer_document WHERE person_id = $1 AND sha256 = $2', [personId, sha256]);
     if (dup.rows[0]) throw new DocumentError('duplicate', 'You have already uploaded this file');
 
@@ -202,16 +220,16 @@ export class CustomerDocumentService {
             : (
                 await tx.query<{ id: string }>(
                   `UPDATE customer_document SET status = 'replaced', replaced_by = $3, replaced_at = $4
-                    WHERE person_id = $1 AND kind = $2 AND status = 'submitted' RETURNING id`,
-                  [personId, kind, id, now],
+                    WHERE person_id = $1 AND kind = $2 AND status = 'submitted' AND finance_account_id IS NOT DISTINCT FROM $5 RETURNING id`,
+                  [personId, kind, id, now, faId],
                 )
               ).rows;
         // The old row leaves 'submitted' first (one pending per type); its pointer to the new
         // row is checked at commit.
         const { rows } = await tx.query<CustomerDocument>(
           `INSERT INTO customer_document (id, person_id, kind, content_type, size_bytes, sha256, storage_key, uploaded_at,
-                                          number_enc, number_last4, expires_on, captured_at, capture_lat, capture_lng, name_on_document)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING ${COLUMNS}`,
+                                          number_enc, number_last4, expires_on, captured_at, capture_lat, capture_lng, name_on_document, finance_account_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING ${COLUMNS}`,
           [
             id,
             personId,
@@ -228,6 +246,7 @@ export class CustomerDocumentService {
             capture?.lat ?? null,
             capture?.lng ?? null,
             nameOnDocument,
+            faId,
           ],
         );
         await recordAudit(tx, {

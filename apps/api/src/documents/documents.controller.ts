@@ -54,7 +54,11 @@ export class IdentityCheckErrorFilter implements ExceptionFilter {
   }
 }
 
-const Kind = z.object({ kind: z.enum(DOCUMENT_KINDS) });
+const Kind = z.object({
+  kind: z.enum(DOCUMENT_KINDS),
+  /** For a quote, school bill or CAC certificate: the reference of the customer's own application. */
+  application: z.string().regex(/^[A-Z]{2}-\d{6,}$/).optional(),
+});
 /**
  * Details travel in headers, not the query string: query strings end up in access logs, and a
  * licence number must not. Header values are plain ASCII.
@@ -99,8 +103,14 @@ export class DocumentsController {
   @HttpCode(201)
   async upload(@Query() query: unknown, @Headers() headers: unknown, @Body() body: unknown, @Auth() auth: AccessClaims) {
     if (auth.kind !== 'customer') throw new ForbiddenException();
-    const { kind } = parseBody(Kind, query);
+    const { kind, application } = parseBody(Kind, query);
     const m = parseBody(Meta, headers);
+    let financeAccountId: string | null = null;
+    if (application) {
+      const fa = await this.pool.query<{ id: string }>('SELECT id FROM finance_account WHERE reference = $1 AND person_id = $2', [application, auth.sub]);
+      if (!fa.rows[0]) throw new NotFoundException({ error: 'not_found', message: 'Application not found' });
+      financeAccountId = fa.rows[0].id;
+    }
     if (!Buffer.isBuffer(body)) throw new UnsupportedMediaTypeException({ error: 'unsupported_type', message: 'Send the file as image/jpeg, image/png or application/pdf' });
     const capture =
       m['x-capture-at'] !== undefined || m['x-capture-lat'] !== undefined || m['x-capture-lng'] !== undefined
@@ -111,6 +121,7 @@ export class DocumentsController {
       expiresOn: m['x-document-expires'] ?? null,
       capture,
       nameOnDocument: m['x-document-name'] ?? null,
+      financeAccountId,
     });
   }
 

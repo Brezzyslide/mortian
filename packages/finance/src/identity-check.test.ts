@@ -21,7 +21,7 @@ let mgr: string;
 let n = 0;
 
 const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`photo-${++n}`)]);
-const lending = () => new LendingService(db.pool, clock, { requireSignedContract: false, requireAsset: false });
+const lending = () => new LendingService(db.pool, clock, { requireSignedContract: false, requireAsset: false, requireApplication: false });
 const camera = () => ({ at: new Date(now.getTime() - 60_000), lat: 9.05, lng: 7.49 });
 
 beforeAll(async () => {

@@ -2,12 +2,12 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, HttpCode,
 import { z } from 'zod';
 import pg from 'pg';
 import { PRODUCT_INFO } from '@project/domain';
-import { BvnService, CollectionsError, CollectionsService, IdentityCheckService, LendingService, type RepaymentAccountState } from '@project/finance';
+import { ApplicationService, BvnService, CollectionsError, CollectionsService, IdentityCheckService, LendingService, type RepaymentAccountState } from '@project/finance';
 import type { AccessClaims } from '@project/identity';
 import { Auth, Public } from '../auth/decorators.js';
 import { parseBody } from '../http.js';
 import { APP_CONFIG, type AppConfig } from '../config.js';
-import { PG_POOL } from '../infra.module.js';
+import { APPLICATIONS, PG_POOL } from '../infra.module.js';
 
 const ApplyBody = z.object({
   productCode: z.enum([
@@ -17,6 +17,11 @@ const ApplyBody = z.object({
     'business_equipment_finance',
     'purchase_and_deliver',
   ]),
+  /** The applicant-details version they checked ("still correct?"), then the form. Validated by ApplicationService. */
+  profileVersion: z.number().int().optional(),
+  details: z.unknown().optional(),
+  guarantors: z.unknown().optional(),
+  declarations: z.unknown().optional(),
 });
 
 const ProfileBody = z.object({
@@ -65,6 +70,7 @@ export class MeAccountsController {
     @Inject(BvnService) private readonly bvn: BvnService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(IdentityCheckService) private readonly identity: IdentityCheckService,
+    @Inject(APPLICATIONS) private readonly apps: ApplicationService,
   ) {}
 
   /** Products a customer can apply for right now. */
@@ -105,7 +111,8 @@ export class MeAccountsController {
   @HttpCode(201)
   async apply(@Body() body: unknown, @Auth() auth: AccessClaims) {
     if (auth.kind !== 'customer') throw new ForbiddenException();
-    const { productCode } = parseBody(ApplyBody, body);
+    const b = parseBody(ApplyBody, body);
+    const { productCode } = b;
     const live = await this.pool.query<{ live: boolean }>('SELECT live FROM product_setting WHERE product_code = $1', [
       productCode,
     ]);
@@ -118,6 +125,12 @@ export class MeAccountsController {
       throw new ConflictException({ error: 'bvn_required', message: 'Add your BVN and bank account before applying.' });
     }
     await this.identity.assertCanApply(auth.sub);
+    // The whole form is checked before anything is created. Development and test may still apply
+    // with one tap when REQUIRE_APPLICATION is off and no form is sent.
+    const prepared =
+      this.config.REQUIRE_APPLICATION || b.details !== undefined
+        ? await this.apps.prepare(auth.sub, productCode, { profileVersion: b.profileVersion, details: b.details, guarantors: b.guarantors, declarations: b.declarations })
+        : null;
     // One open application per product; a person-level advisory lock closes the double-tap race.
     const client = await this.pool.connect();
     let fa: { id: string; reference: string };
@@ -133,6 +146,7 @@ export class MeAccountsController {
         throw new ConflictException({ error: 'application_open', reference: open.rows[0].reference });
       }
       fa = await this.collections.openAccount(auth.sub, productCode, client);
+      if (prepared) await this.apps.submit(client, auth.sub, fa.id, fa.reference, prepared);
       await client.query('COMMIT');
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);

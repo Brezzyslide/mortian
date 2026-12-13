@@ -16,6 +16,7 @@ const STATUS: Record<SchoolFeeError['code'], number> = {
   locked: HttpStatus.CONFLICT,
   no_details: HttpStatus.CONFLICT,
   not_handed_over: HttpStatus.CONFLICT,
+  not_confirmed: HttpStatus.CONFLICT,
   already_paid: HttpStatus.CONFLICT,
   same_person: HttpStatus.FORBIDDEN,
   duplicate_reference: HttpStatus.CONFLICT,
@@ -39,6 +40,8 @@ const Details = z.object({
 const Paid = z.object({ transferReference: z.string().max(80) });
 
 /** School fee accounts: the school and its bank account, and the transfer that paid it. */
+const Confirm = z.object({ how: z.string().max(400) });
+
 @Controller('admin/lending/accounts/:reference/school')
 export class SchoolFeesController {
   constructor(
@@ -63,6 +66,15 @@ export class SchoolFeesController {
   @HttpCode(200)
   async record(@Param('reference') reference: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
     return { school: await this.schools.record(await this.accountId(reference), parseBody(Details, body), auth.sub) };
+  }
+
+  /** Someone other than the recorder confirms the account with the school itself. */
+  @StaffRoles('underwriter', 'finance', 'manager')
+  @Post('confirm')
+  @HttpCode(200)
+  async confirm(@Param('reference') reference: string, @Body() body: unknown, @Auth() auth: AccessClaims) {
+    const { how } = parseBody(Confirm, body);
+    return { school: await this.schools.confirm(await this.accountId(reference), how, auth.sub) };
   }
 
   @StaffRoles('finance')
