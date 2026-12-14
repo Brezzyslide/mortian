@@ -19,7 +19,9 @@ Safeguards hold in the app: no contacts permission, no device admin or locking, 
 
 ## Building
 
-Needs the Android SDK (Android Studio) for Android, and a Mac with Xcode for iOS. Neither builds on Linux CI.
+Needs the Android SDK (Android Studio) for Android, and a Mac with Xcode for iOS.
+
+**Debug APK without a local SDK:** GitHub → Actions → *Android debug build* → Run workflow (API address defaults to staging). The APK is attached to the run for 14 days. iOS still needs a Mac.
 
 ```bash
 pnpm install && pnpm build

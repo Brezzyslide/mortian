@@ -1,0 +1,49 @@
+name: Android debug build
+
+# A debug APK of the customer and rider app, for testing on phones. The app carries its own copy
+# of the web screens, so build again after screen changes. Never upload a debug build to a store.
+on:
+  workflow_dispatch:
+    inputs:
+      api_origin:
+        description: API address the app calls (https://host, no path)
+        required: true
+        default: https://d3kjvk952yxuba.cloudfront.net
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      # The runner image ships the Android SDK; this adds anything the project's compileSdk needs.
+      - uses: android-actions/setup-android@v3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build the debug APK
+        working-directory: apps/mobile
+        env:
+          MOBILE_API_ORIGIN: ${{ inputs.api_origin }}
+          VITE_GOOGLE_MAPS_KEY: ${{ vars.GOOGLE_MAPS_KEY }}
+        run: pnpm android:debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-${{ github.sha }}
+          path: apps/mobile/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
