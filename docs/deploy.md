@@ -80,6 +80,10 @@ aws ecs run-task --cluster <ClusterName> --launch-type FARGATE \
 
 Task overrides are visible to anyone in the account who can describe ECS tasks; today that is only you. Then open the console URL from the deploy output, sign in and scan the QR code into an authenticator app. Invite everyone else from console → Staff.
 
+### Locked out of the console
+
+If another super admin can sign in, they use console → Staff → **Reset access**. If none can (the only super admin forgot their password or lost their authenticator), run the same one-off task with `dist/cli/reset-staff-access.js`, `ADMIN_EMAIL` (the account) and `ADMIN_PASSWORD` (the new password, at least 12 characters). It sets the password, clears the authenticator, unlocks the account and signs it out everywhere. Sign in and scan the new QR code. Passwords are stored only as scrypt hashes: no one can read the old one, from the database or anywhere else.
+
 ## Domain
 
 Mortian is the business, and each product lives on a subdomain of `mortian.com.ng`. The marketing domains only redirect to the product. All of it is in `infra/lib/domain-stacks.ts`.
