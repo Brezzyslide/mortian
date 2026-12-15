@@ -168,6 +168,39 @@ export class StaffAdminService {
     });
   }
 
+  /**
+   * Operator recovery when no super admin can sign in (forgotten password, lost authenticator):
+   * run from the reset-staff-access command, never from the API. Sets the given password, clears
+   * the authenticator (they enrol a new one at next sign-in), unlocks the account and signs the
+   * person out everywhere. Audited as a system action.
+   */
+  async resetAccessByOperator(email: string, password: string): Promise<{ personId: string }> {
+    assertStrongPassword(password);
+    const hash = await hashPassword(password);
+    return inTransaction(this.pool, async (tx) => {
+      const r = (
+        await tx.query<{ id: string; status: string }>(
+          `SELECT p.id, p.status FROM person p JOIN staff_credential c ON c.person_id = p.id WHERE p.email = $1 FOR UPDATE OF c`,
+          [email.trim().toLowerCase()],
+        )
+      ).rows[0];
+      if (!r) throw new AuthError('not_staff', 'No staff member with that email');
+      if (r.status !== 'active') throw new AuthError('not_staff', 'That staff member is deactivated');
+      const now = this.clock();
+      await tx.query(
+        `UPDATE staff_credential
+            SET password_hash = $2, password_set_at = $3, totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = NULL,
+                failed_attempts = 0, locked_until = NULL
+          WHERE person_id = $1`,
+        [r.id, hash, now],
+      );
+      await tx.query('UPDATE staff_setup_token SET revoked_at = $2 WHERE person_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [r.id, now]);
+      await revokeSessions(tx, r.id, 'access_reset', now);
+      await recordAudit(tx, { actorId: null, actorKind: 'system', action: 'staff.access_reset_by_operator', subjectType: 'person', subjectId: r.id });
+      return { personId: r.id };
+    });
+  }
+
   /** Re-issues an expired or lost invite link. Any earlier unused link stops working. */
   async reissueLink(personId: string, by: string): Promise<SetupLink> {
     return inTransaction(this.pool, async (tx) => {

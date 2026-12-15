@@ -167,6 +167,34 @@ describe('change own password', () => {
   });
 });
 
+describe('operator reset (no super admin can sign in)', () => {
+  it('sets the new password, clears the authenticator, unlocks and signs out everywhere', async () => {
+    const s = await invited(['super_admin']);
+    await staff.completeSetup(s.token, 'forgotten-password-1');
+    const a = await login(s.email, 'forgotten-password-1');
+    const sid = (await identity.verifyAccessToken(a.accessToken)).sid;
+    // Locked out after wrong tries.
+    for (let i = 0; i < 6; i++) await identity.staffLogin(s.email, 'wrong-guess-12345').catch(() => undefined);
+    await expect(staff.resetAccessByOperator(s.email, 'short')).rejects.toMatchObject(code('weak_password'));
+    await expect(staff.resetAccessByOperator('nobody@x.com', 'a-good-password-123')).rejects.toMatchObject(code('not_staff'));
+
+    await staff.resetAccessByOperator(` ${s.email.toUpperCase()} `, 'recovered-password-1');
+    expect(await identity.isSessionActive(sid)).toBe(false);
+    await expect(identity.staffLogin(s.email, 'forgotten-password-1')).rejects.toMatchObject(code('invalid_credentials'));
+    // A fresh authenticator enrolment, as on first sign-in.
+    const again = await identity.staffLogin(s.email, 'recovered-password-1');
+    expect(again.enrolment).toBeDefined();
+    const audit = await db.pool.query(`SELECT actor_kind FROM audit_event WHERE action = 'staff.access_reset_by_operator' AND subject_id = $1`, [s.id]);
+    expect(audit.rows).toEqual([{ actor_kind: 'system' }]);
+  });
+
+  it('refuses a deactivated staff member', async () => {
+    const s = await invited();
+    await db.pool.query(`UPDATE person SET status = 'suspended' WHERE id = $1`, [s.id]);
+    await expect(staff.resetAccessByOperator(s.email, 'a-good-password-123')).rejects.toMatchObject(code('not_staff'));
+  });
+});
+
 describe('audit', () => {
   it('records every staff change', async () => {
     const { rows } = await db.pool.query(`SELECT DISTINCT action FROM audit_event WHERE action LIKE 'staff.%' ORDER BY action`);
