@@ -167,6 +167,15 @@ tr.paid td { color: var(--faint); }
 
 /* ---- deliveries ---- */
 .map { width: 100%; margin: 4px 0; height: 260px; background: var(--wash); border-radius: var(--radius); overflow: hidden; }
+.live-map { height: 220px; margin: 0; }
+.job-now .live-map { border-radius: 0; height: 200px; }
+.map-block { display: flex; flex-direction: column; gap: 8px; }
+.map-key { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-weight: 600; }
+.map-key span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 22px; height: 22px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; font: 800 12px var(--sans); font-style: normal; color: #fff; }
+.dot.pickup { background: var(--accent); }
+.dot.dropoff { background: var(--action); }
+.dot.rider { background: var(--dark); width: 16px; height: 16px; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--line); }
 fieldset.place { gap: 12px; margin: 0; }
 fieldset.place legend { font-size: 20px; font-weight: 800; }
 .place-search gmp-place-autocomplete { width: 100%; }
