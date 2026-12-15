@@ -125,6 +125,38 @@ describe('riders', () => {
 });
 
 describe('a cash delivery', () => {
+  it('the customer sees the pickup and drop-off on a map, and the rider only while on the job with a recent position', async () => {
+    const { customer, job } = await booked('cash');
+    const searching = await svc.customerView(customer, job.reference);
+    expect(searching.map.pickup).toEqual({ lat: expect.any(Number), lng: expect.any(Number) });
+    expect(searching.map.dropoff).toEqual({ lat: expect.any(Number), lng: expect.any(Number) });
+    expect(searching.map.rider).toBeNull(); // no rider yet, though riders nearby are online
+
+    const r = await activeRider('Map Rider');
+    await svc.accept(r, job.reference);
+    await svc.updateLocation(r, { lat: 9.031, lng: 7.582 });
+    expect((await svc.customerView(customer, job.reference)).map.rider).toMatchObject({ lat: 9.031, lng: 7.582 });
+
+    // A stale position is hidden rather than shown as where the rider is now.
+    const start = now;
+    now = new Date(start.getTime() + 11 * 60_000);
+    try {
+      expect((await svc.customerView(customer, job.reference)).map.rider).toBeNull();
+    } finally {
+      now = start;
+    }
+
+    // Once the job ends, where the rider is is none of the customer's business.
+    await svc.updateLocation(r, { lat: 9.03, lng: 7.6 });
+    await photo(r, job.reference, 'pickup');
+    const v = await svc.customerView(customer, job.reference);
+    await svc.pickup(r, job.reference, v.pickupCode!, MARARABA);
+    expect((await svc.customerView(customer, job.reference)).map.rider).not.toBeNull();
+    await photo(r, job.reference, 'dropoff');
+    await svc.deliver(r, job.reference, v.deliveryCode!, KARU);
+    expect((await svc.customerView(customer, job.reference)).map.rider).toBeNull();
+  });
+
   it('nearby riders see it; first to accept wins; codes at pickup and drop-off; the rider then owes the commission', async () => {
     const { customer, job } = await booked('cash');
     expect(job.status).toBe('searching');

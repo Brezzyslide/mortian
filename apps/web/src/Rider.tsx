@@ -1,3 +1,4 @@
+import { LiveMap } from './LiveMap';
 import { RiderOnboarding } from './RiderOnboarding';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, NoticeError, api, uploadFile } from './api';
@@ -302,6 +303,13 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
           <div className="small">{job.reference}</div>
         </div>
       </div>
+      <LiveMap
+        pins={[
+          { kind: 'pickup', lat: job.pickupLat, lng: job.pickupLng },
+          { kind: 'dropoff', lat: job.dropoffLat, lng: job.dropoffLng },
+        ]}
+        label={`Map: pickup ${job.pickupAddress} (A), drop-off ${job.dropoffAddress} (B)`}
+      />
       <div className="job-body">
       <div className="row">
         <span className="small muted">{atPickup ? `Sender: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</span>

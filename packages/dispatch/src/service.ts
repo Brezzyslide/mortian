@@ -9,6 +9,9 @@ import { lagosDay } from './time.js';
 import { DeliveryZoneService } from './zones.js';
 import { canCarry, currentProhibitedList, validateParcel, type Parcel, type ParcelInput, type RefusalReason, REFUSAL_REASONS } from './parcels.js';
 
+/** A rider position older than this is not shown to the customer. */
+export const RIDER_FIX_MAX_AGE_MS = 10 * 60_000;
+
 /** Dispatch book accounts. Nothing here ever touches the financing book. */
 export const dsp = {
   clearing: (provider: string) => `dsp:clearing:${provider}`,
@@ -748,8 +751,11 @@ export class DispatchService {
       rider_name: string | null; rider_phone: string | null; rider_ref: string | null; pay_url: string | null;
       parcel_size: string | null; parcel_category: string | null; declared_value_kobo: string | null; fragile: boolean | null;
       liability_cap_kobo: string | null; over_cap_accepted: boolean | null; prohibited_list_version: number | null; refused_reason: string | null; refused_note: string | null;
+      pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number;
+      rider_lat: number | null; rider_lng: number | null; rider_seen_at: Date | null;
     }>(
       `SELECT j.id, j.reference, j.status, j.payment_method, j.fare_kobo, j.recipient_name, j.recipient_phone, j.pay_url,
+              q.pickup_lat, q.pickup_lng, q.dropoff_lat, q.dropoff_lng, r.last_lat AS rider_lat, r.last_lng AS rider_lng, r.last_seen_at AS rider_seen_at,
               j.parcel_size, j.parcel_category, j.declared_value_kobo, j.fragile, j.liability_cap_kobo, j.over_cap_accepted, j.prohibited_list_version,
               j.refused_reason, j.refused_note,
               q.pickup_address, q.dropoff_address, q.distance_m, j.created_at, j.delivered_at, j.cancel_reason,
@@ -762,6 +768,11 @@ export class DispatchService {
     const j = rows[0];
     if (!j) throw new DispatchError('not_found');
     const live = !['delivered', 'cancelled'].includes(j.status);
+    // Where the rider is: only while they are on this job, and only a recent fix (an old one would mislead).
+    const riderAt =
+      ['accepted', 'picked_up'].includes(j.status) && j.rider_lat !== null && j.rider_lng !== null && j.rider_seen_at && this.clock().getTime() - j.rider_seen_at.getTime() <= RIDER_FIX_MAX_AGE_MS
+        ? { lat: j.rider_lat, lng: j.rider_lng, at: j.rider_seen_at }
+        : null;
     return {
       reference: j.reference,
       status: j.status,
@@ -770,6 +781,7 @@ export class DispatchService {
       pickupAddress: j.pickup_address,
       dropoffAddress: j.dropoff_address,
       distanceMeters: j.distance_m,
+      map: { pickup: { lat: j.pickup_lat, lng: j.pickup_lng }, dropoff: { lat: j.dropoff_lat, lng: j.dropoff_lng }, rider: riderAt },
       recipient: { name: j.recipient_name, phone: maskPhone(j.recipient_phone) },
       rider: j.rider_ref ? { reference: j.rider_ref, name: j.rider_name, phone: ['accepted', 'picked_up'].includes(j.status) ? j.rider_phone : null } : null,
       // The sender gives the pickup code to the rider; the delivery code goes to the recipient.

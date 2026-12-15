@@ -2,6 +2,7 @@ import { toKobo } from './Application';
 import { useEffect, useState } from 'react';
 import { api, message } from './api';
 import { MapPicker, type Place } from './MapPicker';
+import { LiveMap, type LatLng, type Pin } from './LiveMap';
 import { CopyButton, ErrorBox, naira, useAction } from './ui';
 
 export interface Delivery {
@@ -12,6 +13,8 @@ export interface Delivery {
   pickupAddress: string;
   dropoffAddress: string;
   distanceMeters: number;
+  /** Older API versions leave it out. The rider is there only while on the job with a recent position. */
+  map?: { pickup: LatLng; dropoff: LatLng; rider: (LatLng & { at: string }) | null };
   recipient: { name: string; phone: string };
   rider: { reference: string; name: string | null; phone: string | null } | null;
   pickupCode: string | null;
@@ -277,6 +280,36 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
 }
 
 /** One delivery: status, codes, rider, pay or cancel. Refreshes every 15 seconds while it is moving. */
+/** Pickup (A), drop-off (B), and the rider while they are on the job. */
+function DeliveryMap({ d }: { d: Delivery }) {
+  const m = d.map!;
+  const pins: Pin[] = [
+    { kind: 'pickup', ...m.pickup },
+    { kind: 'dropoff', ...m.dropoff },
+    ...(m.rider ? [{ kind: 'rider' as const, lat: m.rider.lat, lng: m.rider.lng }] : []),
+  ];
+  const mins = m.rider ? Math.max(0, Math.round((Date.now() - new Date(m.rider.at).getTime()) / 60_000)) : null;
+  return (
+    <div className="map-block">
+      <LiveMap pins={pins} label={`Map: pickup ${d.pickupAddress}, drop-off ${d.dropoffAddress}${m.rider ? ', and your rider' : ''}`}>
+        <div className="map-key small">
+          <span>
+            <i className="dot pickup" aria-hidden="true">A</i> Pickup
+          </span>
+          <span>
+            <i className="dot dropoff" aria-hidden="true">B</i> Drop-off
+          </span>
+          {m.rider && (
+            <span>
+              <i className="dot rider" aria-hidden="true" /> Rider, {mins === 0 ? 'just now' : `${mins} min ago`}
+            </span>
+          )}
+        </div>
+      </LiveMap>
+    </div>
+  );
+}
+
 export function DeliveryView({ reference, go }: { reference: string; go: (p: string) => void }) {
   const [d, setD] = useState<Delivery | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -317,6 +350,7 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
             <span className="small muted">{d.reference}</span>
           </div>
           {s.explain && <p>{s.explain}</p>}
+          {d.map && !['delivered', 'cancelled'].includes(d.status) && <DeliveryMap d={d} />}
           {d.status === 'cancelled' && d.cancelReason && <p className="muted">Reason: {d.cancelReason}</p>}
           {d.refund && (
             <div className="panel" role="status">
