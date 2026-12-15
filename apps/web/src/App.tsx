@@ -231,7 +231,7 @@ function TabBar({ active, go }: { active: Tab; go: (p: string) => void }) {
     <nav className="tabbar" aria-label="Main">
       {TABS.map((t) => ({ ...t, label: t.tab === 'trips' ? tripsLabel(rider) : t.label })).map((t) => (
         <button key={t.tab} className={t.tab === active ? 'active' : undefined} aria-current={t.tab === active ? 'page' : undefined} onClick={() => go(t.path)}>
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             {t.icon}
           </svg>
           {t.label}
@@ -339,14 +339,14 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
       <h1>Hello, {me.fullName?.split(' ')[0]}</h1>
       <ErrorBox error={error} />
       {accounts === null && !error && <p className="muted">Loading your accounts…</p>}
-      {!!accounts?.length && <div className="label">Your accounts</div>}
+      {!!accounts?.length && <div className="label">Your plans</div>}
       {accounts?.map((a) => {
         const s = status(a.status, a.productCode);
         return (
-          <button key={a.reference} className="card" onClick={() => go(`/app/accounts/${a.reference}`)}>
+          <button key={a.reference} className={PLAN_RUNNING.has(a.status) && BigInt(a.outstanding) > 0n ? 'card plan' : 'card'} onClick={() => go(`/app/accounts/${a.reference}`)}>
             <div className="row">
               <span className="label">
-                {a.productName} · {a.reference}
+                {a.productName} · <span style={{ whiteSpace: 'nowrap' }}>{a.reference}</span>
               </span>
               <span className={`badge ${s.tone}`}>{s.label}</span>
             </div>
@@ -395,9 +395,10 @@ function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
   if (open.products.length === 0 && !open.deliveries) return <p className="small muted">Nothing new is open right now. Check back soon.</p>;
   return (
     <div className="offers">
-      <div className="label">What we offer</div>
+      <div className="label">What do you need?</div>
       {open.products.map((p) => (
-        <button key={p.productCode} className="offer row-offer" onClick={() => go(`/app/apply?product=${p.productCode}`)}>
+        <button key={p.productCode} className="offer" onClick={() => go(`/app/apply?product=${p.productCode}`)}>
+          <OfferIcon d={PRODUCT_ICON[p.productCode] ?? PRODUCT_ICON['other']!} />
           <span>
             <span className="offer-name">{p.name}</span>
             <span className="offer-text">{p.summary}</span>
@@ -406,7 +407,8 @@ function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
         </button>
       ))}
       {open.deliveries && (
-        <button className="offer row-offer" onClick={() => go('/app/send')}>
+        <button className="offer tone-action" onClick={() => go('/app/send')}>
+          <OfferIcon d={PRODUCT_ICON['parcel']!} />
           <span>
             <span className="offer-name">Send a parcel</span>
             <span className="offer-text">Price first. A rider collects and delivers.</span>
@@ -415,7 +417,8 @@ function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
         </button>
       )}
       {ride && (
-        <button className="offer row-offer" onClick={() => go('/app/earnings')}>
+        <button className="offer" onClick={() => go('/app/earnings')}>
+          <OfferIcon d={PRODUCT_ICON['ride']!} />
           <span>
             <span className="offer-name">Earn as a rider</span>
             <span className="offer-text">Deliver parcels and get paid to your bank.</span>
@@ -424,6 +427,27 @@ function Offers({ go, taken }: { go: (p: string) => void; taken: string[] }) {
         </button>
       )}
     </div>
+  );
+}
+
+/** Line icons for the home tiles (24×24, stroked). */
+const PRODUCT_ICON: Record<string, string> = {
+  motorcycle_ride_to_own: 'M6 18a3 3 0 1 0 0-.01M18 18a3 3 0 1 0 0-.01M9 18h6l-3-7h4M6 18l3-8h3',
+  phone_financing: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01',
+  school_fee_financing: 'M22 10 12 5 2 10l10 5zM6 12v5c3 2 9 2 12 0v-5',
+  business_equipment_finance: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z',
+  purchase_and_deliver: 'M6 7h12l-1 13H7zM9 7a3 3 0 0 1 6 0',
+  parcel: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+  ride: 'M3 3v18h18M7 15l4-4 3 3 5-6',
+  other: 'M12 5v14M5 12h14',
+};
+function OfferIcon({ d }: { d: string }) {
+  return (
+    <span className="offer-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={d} />
+      </svg>
+    </span>
   );
 }
 
