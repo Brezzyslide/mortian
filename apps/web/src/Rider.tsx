@@ -28,6 +28,7 @@ interface OfferedJob {
   toPickupMeters: number;
   parcel: { size: string; category: string; fragile: boolean } | null;
 }
+const CATEGORY: Record<string, string> = { documents: 'Documents', food: 'Food', clothing: 'Clothing', electronics: 'Electronics', other: 'Other' };
 const SIZE: Record<string, string> = { small: 'Small', medium: 'Medium (box)', large: 'Large (tie on)' };
 const REFUSE: Record<string, string> = { prohibited: 'Something prohibited is inside', too_big: 'Too big for my bike', not_as_described: 'Not what the sender described' };
 function ParcelLine({ size, category, fragile }: { size: string | null; category: string | null; fragile: boolean | null }) {
@@ -293,15 +294,27 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
   const phone = atPickup ? job.senderPhone : job.recipientPhone;
 
   return (
-    <div className="panel">
-      <div className="row">
-        <h2 style={{ margin: 0 }}>{atPickup ? 'Go to pickup' : 'Deliver the parcel'}</h2>
-        <span className="small muted">{job.reference}</span>
+    <div className="panel job-now">
+      <div className="job-head">
+        <div>
+          <h2>{atPickup ? 'Go to pickup' : 'Deliver the parcel'}</h2>
+          <div className="job-where">{target.address}</div>
+          <div className="small">{job.reference}</div>
+        </div>
       </div>
-      <div className="small">{target.address}</div>
-      <ParcelLine size={job.parcelSize} category={job.parcelCategory} fragile={job.fragile} />
+      <div className="job-body">
+      <div className="row">
+        <span className="small muted">{atPickup ? `Sender: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</span>
+        <span className="earn" aria-label={`You earn ${naira(job.earningKobo)} on this job`}>{naira(job.earningKobo)}</span>
+      </div>
+      {job.parcelSize && (
+        <div className="parcel-tiles">
+          <span>{SIZE[job.parcelSize] ?? job.parcelSize}</span>
+          <span>{CATEGORY[job.parcelCategory ?? ''] ?? job.parcelCategory}</span>
+          <span className={job.fragile ? 'fragile' : undefined}>{job.fragile ? 'Fragile' : 'Not fragile'}</span>
+        </div>
+      )}
       {job.packageNote && <div className="small muted">Parcel: {job.packageNote}</div>}
-      <div className="small muted">{atPickup ? `Sender: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</div>
       <div className="row" style={{ gap: 8 }}>
         <a className="button secondary" href={mapsLink(target.lat, target.lng)} target="_blank" rel="noreferrer">
           Directions
@@ -313,7 +326,6 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
         )}
       </div>
       {!atPickup && job.paymentMethod === 'cash' && <div className="warn small">Collect {naira(job.fareKobo)} in cash before you hand over the parcel.</div>}
-      <div className="small">You earn {naira(job.earningKobo)} on this job.</div>
       {!(atPickup ? job.pickupPhoto : job.dropoffPhoto) ? (
         <label className="button">
           {a.busy ? 'Saving…' : atPickup ? 'Take a photo of the parcel' : 'Take a photo at drop-off'}
@@ -366,6 +378,7 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
       )}
       {atPickup && <RefuseParcel reference={job.reference} onDone={onDone} />}
       <ErrorBox error={a.error} />
+      </div>
     </div>
   );
 }
@@ -378,7 +391,7 @@ function RefuseParcel({ reference, onDone }: { reference: string; onDone: (text:
   const a = useAction();
   if (!open)
     return (
-      <button className="link" onClick={() => setOpen(true)}>
+      <button className="secondary refuse" onClick={() => setOpen(true)}>
         Can't carry this
       </button>
     );

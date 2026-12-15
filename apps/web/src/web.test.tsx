@@ -1047,7 +1047,7 @@ describe('landing and home', () => {
     await screen.findByText('Hello, Bola');
     expect(await screen.findByRole('button', { name: /Earn as a rider/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Send a parcel/ })).toBeInTheDocument();
-    expect(screen.queryByText('Your accounts')).toBeNull();
+    expect(screen.queryByText('Your plans')).toBeNull();
     unmount();
 
     isRider = true;
