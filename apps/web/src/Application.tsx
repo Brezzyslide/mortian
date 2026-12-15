@@ -356,7 +356,7 @@ export function ApplicationForm({ productCode, onDone }: { productCode: string; 
         />
       )}
       {step === 'confirm' && profile && (
-        <div>
+        <div className="stack">
           <h3>Are your details still correct?</h3>
           <ProfileSummary answers={profile.answers} />
           <button onClick={() => (setVersion(profile.version), setStep('details'))}>Yes, still correct</button>

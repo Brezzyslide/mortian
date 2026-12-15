@@ -99,14 +99,18 @@ button.card {
 }
 button.card .label { margin: 0; font-size: 14px; color: var(--muted); font-weight: 700; }
 /* A running plan: the money they owe is the screen's main fact. */
-button.card.plan { background: var(--accent); color: #fff; padding: 22px 20px; border-radius: 28px; }
-button.card.plan .label, button.card.plan .muted { color: #fff; opacity: 0.9; }
-button.card.plan .figure .kobo { color: #fff; opacity: 0.75; }
-button.card.plan .badge { background: #fff; color: var(--accent); }
+button.card.plan, div.card.plan { background: var(--accent); color: #fff; padding: 22px 20px; border-radius: 28px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.card.plan .label { margin: 0; font-size: 14px; font-weight: 700; }
+.card.plan .plan-actions { margin-top: 12px; gap: 10px; }
+.card.plan .plan-actions button { flex: 1; min-height: 52px; padding: 0 12px; }
+.card.plan .plan-actions button.secondary { background: rgba(255, 255, 255, 0.14); color: #fff; border: 1.5px solid rgba(255, 255, 255, 0.5); }
+div.card.plan .label, div.card.plan .muted, button.card.plan .label, button.card.plan .muted { color: #fff; opacity: 0.9; }
+div.card.plan .figure .kobo, button.card.plan .figure .kobo { color: #fff; opacity: 0.75; }
+div.card.plan .badge, button.card.plan .badge { background: #fff; color: var(--accent); }
 button.card.plan .badge::before { display: none; }
-button.card.plan .progress { background: rgba(255, 255, 255, 0.28); }
-button.card.plan .progress div { background: #fff; }
-button.card.plan .warn { background: #fff; color: var(--warn); }
+div.card.plan .progress, button.card.plan .progress { background: rgba(255, 255, 255, 0.28); }
+div.card.plan .progress div, button.card.plan .progress div { background: #fff; }
+div.card.plan .warn, button.card.plan .warn { background: #fff; color: var(--warn); }
 
 /* ---- forms: boxed inputs, visible labels ---- */
 label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 700; color: var(--ink); }
@@ -128,6 +132,7 @@ label.radio input { min-height: 0; accent-color: var(--accent); width: 20px; hei
 .panel .row { min-height: 28px; }
 .panel ol { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .panel .panel { padding: 0; }
+.panel .label { margin: 0; }
 .figure .kobo { font-size: 0.45em; letter-spacing: 0; color: var(--muted); vertical-align: 0.7em; margin-left: 1px; }
 
 /* Messages that must stand out. */

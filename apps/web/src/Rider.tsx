@@ -35,7 +35,7 @@ function ParcelLine({ size, category, fragile }: { size: string | null; category
   if (!size) return null;
   return (
     <div className="small">
-      {SIZE[size] ?? size} · {category}
+      {SIZE[size] ?? size} · {CATEGORY[category ?? ''] ?? category}
       {fragile && <strong> · Fragile</strong>}
     </div>
   );
