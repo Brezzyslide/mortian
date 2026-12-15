@@ -113,7 +113,7 @@ const FINISHED = new Set(['declined', 'withdrawn', 'settled', 'title_transferred
 type Route = { name: 'home' } | { name: 'signin' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
 
 function parse(full: string): Route {
-  const path = full.split('?')[0]!;
+  const path = full.split(/[?#]/)[0]!;
   if (path === '/app/signin') return { name: 'signin' };
   const m = /^\/app\/accounts\/(FA-\d{6,})$/.exec(path);
   if (m) return { name: 'account', reference: m[1]! };
@@ -342,8 +342,10 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
       {!!accounts?.length && <div className="label">Your plans</div>}
       {accounts?.map((a) => {
         const s = status(a.status, a.productCode);
-        return (
-          <button key={a.reference} className={PLAN_RUNNING.has(a.status) && BigInt(a.outstanding) > 0n ? 'card plan' : 'card'} onClick={() => go(`/app/accounts/${a.reference}`)}>
+        const running = PLAN_RUNNING.has(a.status) && BigInt(a.outstanding) > 0n;
+        const open = () => go(`/app/accounts/${a.reference}`);
+        const head = (
+          <>
             <div className="row">
               <span className="label">
                 {a.productName} · <span style={{ whiteSpace: 'nowrap' }}>{a.reference}</span>
@@ -351,22 +353,33 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
               <span className={`badge ${s.tone}`}>{s.label}</span>
             </div>
             {!PLAN_RUNNING.has(a.status) && s.explain && <div className="small muted">{s.explain}</div>}
-            {PLAN_RUNNING.has(a.status) && BigInt(a.outstanding) > 0n && (
-              <>
-                <div style={{ marginTop: 10 }}>
-                  <Figure amount={a.outstanding} />
-                </div>
-                <div className="small muted">left to pay on your plan</div>
-                <div className="progress" style={{ marginTop: 10 }}>
-                  <div style={{ width: `${Math.max(1, a.paidOffPercent)}%` }} />
-                </div>
-              </>
-            )}
-            {a.missed.instalments > 0 && (
-              <div className="warn small">
-                Missed {a.missed.instalments} payment{a.missed.instalments > 1 ? 's' : ''} ({a.missed.daysOverdue} days overdue). Pay {naira(a.missed.toClear)} to catch up.
-              </div>
-            )}
+          </>
+        );
+        const missed = a.missed.instalments > 0 && (
+          <div className="warn small">
+            Missed {a.missed.instalments} payment{a.missed.instalments > 1 ? 's' : ''} ({a.missed.daysOverdue} days overdue). Pay {naira(a.missed.toClear)} to catch up.
+          </div>
+        );
+        if (!running)
+          return (
+            <button key={a.reference} className="card" onClick={open}>
+              {head}
+              {missed}
+            </button>
+          );
+        // A running plan: the money owed leads, with the way to pay one tap away.
+        const payAmount = a.missed.instalments > 0 ? a.missed.toClear : a.next?.amount;
+        return (
+          <div key={a.reference} className="card plan">
+            {head}
+            <div style={{ marginTop: 10 }}>
+              <Figure amount={a.outstanding} />
+            </div>
+            <div className="small muted">left to pay on your plan</div>
+            <div className="progress" style={{ marginTop: 10 }}>
+              <div style={{ width: `${Math.max(1, a.paidOffPercent)}%` }} />
+            </div>
+            {missed}
             {a.next && a.missed.instalments === 0 && (
               <div className="row small">
                 <span>
@@ -375,7 +388,15 @@ function Home({ me, go }: { me: Me; go: (p: string) => void }) {
                 <span className="muted">{date(a.next.dueDate)}</span>
               </div>
             )}
-          </button>
+            <div className="row plan-actions">
+              <button className="pay" onClick={() => go(`/app/accounts/${a.reference}#pay`)}>
+                {payAmount ? `Pay ${naira(payAmount)}` : 'How to pay'}
+              </button>
+              <button className="secondary" onClick={open}>
+                See plan
+              </button>
+            </div>
+          </div>
         );
       })}
       {accounts && <Offers go={go} taken={accounts.filter((a) => !FINISHED.has(a.status)).map((a) => a.productCode)} />}
@@ -551,6 +572,11 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
       .catch((e) => setError(e instanceof ApiError && e.status === 404 ? 'Account not found.' : message(e)));
   }, [reference]);
   useEffect(load, [load]);
+  // "Pay" on the home card lands on the account number.
+  const loaded = st !== null;
+  useEffect(() => {
+    if (loaded && window.location.hash === '#pay') document.getElementById('pay')?.scrollIntoView?.({ block: 'center' });
+  }, [loaded]);
 
   if (error)
     return (
@@ -664,7 +690,7 @@ function Account({ reference, go }: { reference: string; go: (p: string) => void
 
 
       {st.repaymentAccount && !['declined', 'withdrawn', 'settled', 'title_transferred', 'written_off'].includes(st.status) && (
-        <div className="panel">
+        <div className="panel" id="pay">
           <div className="small muted">{st.status === 'applied' ? 'Your repayment account (do not pay until your agreement is signed)' : 'Pay into'}</div>
           <div className="row">
             <div>

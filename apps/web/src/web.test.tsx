@@ -173,6 +173,24 @@ describe('customer app', () => {
     expect(screen.queryByRole('button', { name: 'Withdraw this application' })).toBeNull();
   });
 
+  it('a running plan on the home screen pays in one tap: the next instalment, landing on the account number', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) =>
+      path === '/me'
+        ? { status: 200, body: ME }
+        : path === '/me/accounts'
+          ? { status: 200, body: { accounts: [{ reference: 'FA-000007', productCode: 'motorcycle_ride_to_own', productName: 'Motorcycle ride-to-own', status: 'active', outstanding: '98500000', missed: { instalments: 0, amount: '0', toClear: '0', daysOverdue: 0 }, next: { dueDate: '2026-12-22', amount: '3138461' }, paidOffPercent: 38 }] } }
+          : path === '/me/accounts/FA-000007'
+            ? { status: 200, body: { ...STATEMENT, status: 'active', missed: { instalments: 0, amount: '0', toClear: '0', oldestDueDate: null, daysOverdue: 0 }, arrears: null } }
+            : undefined;
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Pay ₦31,384.61' }));
+    expect(window.location.pathname).toBe('/app/accounts/FA-000007');
+    expect(window.location.hash).toBe('#pay');
+    expect(await screen.findByText('9900000007')).toBeInTheDocument();
+  });
+
   it('the home screen quotes what clears the arrears, penalty included, not just the missed instalments', async () => {
     setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
     handler = (path) =>
