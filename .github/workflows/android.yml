@@ -32,8 +32,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # The runner image ships the Android SDK; this adds anything the project's compileSdk needs.
-      - uses: android-actions/setup-android@v3
+      # The runner image ships the Android SDK (ANDROID_HOME). Accept its licences and add the
+      # platform the project compiles against (variables.gradle: compileSdkVersion 36).
+      - name: Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          (yes || true) | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platform-tools" > /dev/null
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Build the debug APK
