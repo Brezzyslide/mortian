@@ -73,7 +73,7 @@ jobs:
           fi
           ALERT=""
           if [ -n "${{ vars.ALERT_EMAIL }}" ]; then ALERT="-c alertEmail=${{ vars.ALERT_EMAIL }}"; fi
-          npx cdk deploy $STACKS --require-approval never --concurrency 3 $EXTRA $DOMAIN $ALERT --outputs-file cdk-outputs.json
+          npx cdk deploy $STACKS --require-approval never --concurrency 3 -c deploying=true $EXTRA $DOMAIN $ALERT --outputs-file cdk-outputs.json
       - name: Show URLs
         working-directory: infra
         run: node -e "const o=require('./cdk-outputs.json');for(const[s,v]of Object.entries(o))for(const[k,x]of Object.entries(v))if(/Url|Domain|NameServers/.test(k))console.log(s,k,x)"

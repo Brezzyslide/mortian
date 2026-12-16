@@ -16,7 +16,7 @@ const env = { account: '111111111111', region: 'af-south-1' };
 const consoleDist = mkdtempSync(join(tmpdir(), 'console-'));
 writeFileSync(join(consoleDist, 'index.html'), '<!doctype html>');
 
-function build(settings: StageSettings, domain?: { name: string; certificateArn: string }) {
+function build(settings: StageSettings, domain?: { name: string; certificateArn: string }, publicBaseUrl: string | null = 'https://api.example.com', deploying = true) {
   const app = new App();
   const network = new NetworkStack(app, 'net', { env, settings });
   const core = new CoreStack(app, 'core', { env, stage: settings.stage, slug: 't' });
@@ -33,7 +33,8 @@ function build(settings: StageSettings, domain?: { name: string; certificateArn:
     contractsBucket: core.contractsBucket,
     kycBucket: core.kycBucket,
     dataKey: core.dataKey,
-    publicBaseUrl: 'https://api.example.com',
+    ...(publicBaseUrl ? { publicBaseUrl } : {}),
+    deploying,
   });
   const waf = new WafStack(app, 'waf', { env: { ...env, region: 'us-east-1' }, crossRegionReferences: true });
   const edge = new EdgeStack(app, 'edge', {
@@ -101,7 +102,7 @@ describe('database', () => {
 
   it('every application secret is generated, none is written into the template', () => {
     const s = prod.data.findResources('AWS::SecretsManager::Secret');
-    expect(Object.keys(s).length).toBe(6); // 5 app secrets (Paystack's is a placeholder until pasted in) + the RDS credentials
+    expect(Object.keys(s).length).toBe(7); // 6 app secrets (the two Paystack ones are placeholders until pasted in) + the RDS credentials
     for (const r of Object.values(s)) {
       const props = (r as { Properties: Record<string, unknown> }).Properties;
       expect(props['GenerateSecretString']).toBeDefined();
@@ -139,7 +140,7 @@ describe('application', () => {
       (Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as {
         Properties: { ContainerDefinitions: { Environment?: { Name: string; Value: string }[]; Secrets?: { Name: string }[] }[] };
       }).Properties.ContainerDefinitions[0]!;
-    const sandbox = container(staging.app);
+    const sandbox = container(build({ ...STAGES.staging, paymentsProvider: 'sandbox' }).app);
     expect((sandbox.Secrets ?? []).map((x) => x.Name)).not.toContain('PAYSTACK_SECRET_KEY');
     expect(sandbox.Environment).toEqual(expect.arrayContaining([{ Name: 'PAYMENTS_PROVIDER', Value: 'sandbox' }]));
     const repayOnly = container(build({ ...STAGES.staging, collectionsProvider: 'paystack' }).app);
@@ -333,5 +334,32 @@ describe('root redirect function', () => {
 
   it.each(['/v1/health', '/v1/me', '/v1/products', '/favicon.ico'])('leaves %s to the API', (uri) => {
     expect(handler({ request: { uri } }).uri).toBe(uri);
+  });
+});
+
+describe('Paystack on staging', () => {
+  const secretNames = (t: Template) => {
+    const defs = Object.values(t.findResources('AWS::ECS::TaskDefinition')) as { Properties: { ContainerDefinitions: { Secrets?: { Name: string }[] }[] } }[];
+    return new Set(defs.flatMap((d) => d.Properties.ContainerDefinitions.flatMap((c) => (c.Secrets ?? []).map((x) => x.Name))));
+  };
+
+  it('staging runs payments on Paystack with the secret key, and keeps repayment accounts on the sandbox', () => {
+    expect(STAGES.staging).toMatchObject({ paymentsProvider: 'paystack', collectionsProvider: 'sandbox' });
+    expect(STAGES.prod.paymentsProvider).toBe('sandbox');
+    const names = secretNames(build(STAGES.staging).app);
+    expect(names.has('PAYSTACK_SECRET_KEY')).toBe(true);
+    // Not until the whsec_ value is in the secret: anything else in it stops the API starting.
+    expect(names.has('PAYSTACK_WEBHOOK_SECRETS')).toBe(false);
+  });
+
+  it('webhook signing passes the dashboard signing secret once switched on', () => {
+    expect(secretNames(build({ ...STAGES.staging, paystackWebhookSigning: true }).app).has('PAYSTACK_WEBHOOK_SECRETS')).toBe(true);
+  });
+
+  it('refuses to build Paystack without the public address, rather than deploy an API that cannot start', () => {
+    expect(() => build(STAGES.staging, undefined, null)).toThrow(/Paystack needs the public address/);
+    expect(() => build({ ...STAGES.staging, paymentsProvider: 'sandbox' }, undefined, null)).not.toThrow();
+    // A plain synth (CI, no deploy) only warns, so the build stays green while the address is being set.
+    expect(() => build(STAGES.staging, undefined, null, false)).not.toThrow();
   });
 });

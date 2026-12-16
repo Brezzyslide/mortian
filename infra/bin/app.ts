@@ -26,6 +26,8 @@ const region: string = app.node.tryGetContext('region');
 const alertEmail: string | undefined = app.node.tryGetContext('alertEmail') || undefined;
 // Set after the first deploy (the CloudFront URL, or the domain): -c stagingPublicBaseUrl=https://xyz.cloudfront.net
 const stagingPublicBaseUrl: string | undefined = app.node.tryGetContext('stagingPublicBaseUrl') || undefined;
+// Set by the deploy workflow: settings the API would refuse at start fail the deploy instead of only warning.
+const deploying = app.node.tryGetContext('deploying') === 'true' || app.node.tryGetContext('deploying') === true;
 // The domain (docs/deploy.md, "Domain"): the DNS zones deploy first; once the registrar points at
 // them, -c domainDelegated=true adds certificates and the addresses (and makes production possible),
 // and -c redirectsDelegated=true adds the marketing-domain redirects.
@@ -72,6 +74,7 @@ for (const settings of stages) {
     contractsBucket: core.contractsBucket,
     kycBucket: core.kycBucket,
     dataKey: core.dataKey,
+    deploying,
     ...(alertEmail ? { alertEmail } : {}),
     ...(domain ? { publicBaseUrl: `https://${host}` } : stagingPublicBaseUrl ? { publicBaseUrl: stagingPublicBaseUrl } : {}),
   });

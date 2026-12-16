@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
+import { Annotations, CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
@@ -25,13 +25,15 @@ export interface AppStackProps extends StackProps {
   readonly appSg: ec2.ISecurityGroup;
   readonly db: rds.DatabaseInstance;
   readonly dbName: string;
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack', secrets.ISecret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook', secrets.ISecret>;
   readonly alertEmail?: string;
   readonly contractsBucket: s3.IBucket;
   readonly kycBucket: s3.IBucket;
   readonly dataKey: kms.IKey;
   /** Public base URL (https://host). Signer links become <publicBaseUrl>/sign/#token. */
   readonly publicBaseUrl?: string;
+  /** A real deploy (-c deploying=true): refuse settings the API would refuse at start. Plain synth (CI) only warns. */
+  readonly deploying?: boolean;
 }
 
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
@@ -47,6 +49,13 @@ export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
     const s = props.settings;
+    // Paystack needs the public address (receipt email domain, the page customers return to after paying);
+    // without it the API would refuse to start. Fail the deploy here instead, with the fix.
+    if ((s.paymentsProvider === 'paystack' || s.collectionsProvider === 'paystack') && !props.publicBaseUrl) {
+      const msg = `${s.stage}: Paystack needs the public address. Set STAGING_PUBLIC_BASE_URL (or delegate the domain) before switching to Paystack.`;
+      if (props.deploying) throw new Error(msg);
+      Annotations.of(this).addWarning(msg);
+    }
 
     const cluster = new ecs.Cluster(this, 'Cluster', {
       vpc: props.vpc,
@@ -86,6 +95,7 @@ export class AppStack extends Stack {
       AUTH_FIELD_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.fieldKey),
       COLLECTIONS_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(props.appSecrets.webhook),
       ...(s.paymentsProvider === 'paystack' || s.collectionsProvider === 'paystack' ? { PAYSTACK_SECRET_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.paystack) } : {}),
+      ...(s.paystackWebhookSigning ? { PAYSTACK_WEBHOOK_SECRETS: ecs.Secret.fromSecretsManager(props.appSecrets.paystackWebhook) } : {}),
     };
 
     // ---------------- API service ----------------
