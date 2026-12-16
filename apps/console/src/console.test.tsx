@@ -1156,18 +1156,45 @@ describe('delivery zones', () => {
           : { status: 204 };
     window.history.pushState({}, '', '/console/delivery-zones');
     render(<App />);
-    expect(await screen.findByText('No zones yet: deliveries are allowed everywhere.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Add a zone' }));
+    // With no service area, no delivery can be booked: said plainly.
+    expect(await screen.findByText(/No service area yet: customers cannot book any delivery/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add a restricted zone' }));
     await user.type(screen.getByLabelText('Name customers will see'), 'Central Area');
     await user.type(screen.getByLabelText('Where the boundary comes from'), 'FCTA enforcement list');
-    const add = screen.getByRole('button', { name: 'Add zone' });
+    const add = screen.getByRole('button', { name: 'Add restricted zone' });
     await user.type(screen.getByLabelText(/one point per line/), '9.05, 7.48{enter}9.05, 7.52');
     expect(add).toBeDisabled(); // two points are not an area
     await user.type(screen.getByLabelText(/one point per line/), '{enter}9.09, 7.52');
     expect(screen.getByRole('img', { name: 'Zone outline' })).toBeInTheDocument();
     await user.click(add);
     await waitFor(() =>
-      expect(bodies['POST /v1/admin/dispatch/zones']).toEqual({ name: 'Central Area', sourceNote: 'FCTA enforcement list', polygon: [[9.05, 7.48], [9.05, 7.52], [9.09, 7.52]] }),
+      expect(bodies['POST /v1/admin/dispatch/zones']).toEqual({ name: 'Central Area', sourceNote: 'FCTA enforcement list', polygon: [[9.05, 7.48], [9.05, 7.52], [9.09, 7.52]], kind: 'restricted' }),
     );
+  });
+
+  it('a service area is added as its own kind, and listed apart from restricted zones', async () => {
+    const user = userEvent.setup();
+    setTokens(null);
+    sessionStorage.setItem('console.refresh', 'r');
+    const zone = (kind: string, name: string) => ({ zoneKey: `k-${name}`, kind, version: 1, name, polygon: [[9.0, 7.4], [9.0, 7.6], [9.1, 7.6]], sourceNote: 'Test', createdAt: '2026-12-16T00:00:00Z' });
+    handler = (url, init) =>
+      url === '/v1/auth/refresh'
+        ? { status: 200, body: { accessToken: jwt({ sub: 'ops', kind: 'staff', mfa: true, roles: ['dispatch_ops'] }), refreshToken: 'r2' } }
+        : url === '/v1/admin/dispatch/zones' && (!init?.method || init.method === 'GET')
+          ? { status: 200, body: { zones: [zone('service', 'Mararaba and Abuja'), zone('restricted', 'Central Area')] } }
+          : { status: 201, body: {} };
+    window.history.pushState({}, '', '/console/delivery-zones');
+    render(<App />);
+    const name = await screen.findByText('Mararaba and Abuja');
+    const serviceSection = screen.getByRole('heading', { name: 'Service areas' }).closest('section')!;
+    expect(serviceSection).toContainElement(name);
+    expect(within(serviceSection).queryByText('Central Area')).toBeNull();
+    expect(screen.queryByText(/No service area yet/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add a service area' }));
+    await user.type(screen.getByLabelText('Name customers will see'), 'Karu');
+    await user.type(screen.getByLabelText('Why this boundary'), 'Launch area for riders');
+    await user.type(screen.getByLabelText(/one point per line/), '9.0, 7.5{enter}9.0, 7.6{enter}9.05, 7.6');
+    await user.click(screen.getByRole('button', { name: 'Add service area' }));
+    await waitFor(() => expect(bodies['POST /v1/admin/dispatch/zones']).toMatchObject({ name: 'Karu', kind: 'service' }));
   });
 });

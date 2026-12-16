@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { PaystackCheckout, PaystackClient, PaystackPayouts, SandboxCollections, SandboxMessaging, signPaystackWebhook, type FetchLike } from '@project/adapters';
+import { DispatchService } from '@project/dispatch';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { base32Decode, hotp, IdentityService, totpStep } from '@project/identity';
 import { loadConfig } from '../src/config.js';
@@ -71,7 +72,15 @@ beforeAll(async () => {
   const r1 = await http.post('/v1/auth/otp/request').send({ phone: '08069990001' });
   const r2 = await http.post('/v1/auth/otp/verify').send({ challengeId: r1.body.challengeId, code: messaging.lastTo('+2348069990001')!.vars['code'] });
   tokens['sender'] = r2.body.accessToken;
+  await serveTestArea();
 });
+
+/** Deliveries are only booked inside a service area: one around Abuja and Mararaba (not a real boundary). */
+async function serveTestArea() {
+  const staffId = (await db.pool.query(`SELECT id FROM person WHERE email IS NOT NULL ORDER BY created_at LIMIT 1`)).rows[0].id as string;
+  await app.get(DispatchService).zones.save(staffId, { kind: 'service', name: 'Test area', polygon: [[8.8, 7.2], [8.8, 8.0], [9.4, 8.0], [9.4, 7.2]], sourceNote: 'Test service area, not real' });
+}
+
 afterAll(async () => {
   await app?.close();
   await db?.drop().catch(() => undefined);

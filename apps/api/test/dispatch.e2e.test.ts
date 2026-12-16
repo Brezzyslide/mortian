@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { SandboxCheckout, SandboxCollections, SandboxMessaging } from '@project/adapters';
+import { DispatchService } from '@project/dispatch';
 import { createTestDatabase, type TestDatabase } from '@project/db';
 import { base32Decode, hotp, IdentityService, totpStep, type STAFF_ROLES } from '@project/identity';
 import { loadConfig } from '../src/config.js';
@@ -62,7 +63,15 @@ beforeAll(async () => {
   await customer('rider', '08061234567');
   await customer('other', '08067654321');
   await customer('sender', '08069990001');
+  await serveTestArea();
 });
+
+/** Deliveries are only booked inside a service area: one around Abuja and Mararaba (not a real boundary). */
+async function serveTestArea() {
+  const staffId = (await db.pool.query(`SELECT id FROM person WHERE email IS NOT NULL ORDER BY created_at LIMIT 1`)).rows[0].id as string;
+  await app.get(DispatchService).zones.save(staffId, { kind: 'service', name: 'Test area', polygon: [[8.8, 7.2], [8.8, 8.0], [9.4, 8.0], [9.4, 7.2]], sourceNote: 'Test service area, not real' });
+}
+
 afterAll(async () => {
   await app?.close();
   await db?.drop().catch(() => undefined);
@@ -113,8 +122,13 @@ describe('dispatch over HTTP', () => {
     const refused = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: inside, dropoff: KARU }).expect(422);
     expect(refused.body).toMatchObject({ error: 'restricted_zone', message: expect.stringContaining('Central Area') });
     await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: MARARABA, dropoff: KARU }).expect(201);
+    // Outside every service area: refused, naming where we do deliver.
+    const lagos = { lat: 6.5244, lng: 3.3792, address: 'Lagos Island' };
+    const outside = await http.post('/v1/me/dispatch/quotes').set(bearer('sender')).send({ pickup: lagos, dropoff: KARU }).expect(422);
+    expect(outside.body).toMatchObject({ error: 'outside_service_area', message: expect.stringContaining('Test area') });
     await http.delete(`/v1/admin/dispatch/zones/${z.zoneKey}`).set(bearer('ops')).send({ version: z.version, reason: 'Test zone removed' }).expect(204);
-    expect((await http.get('/v1/admin/dispatch/zones').set(bearer('ops')).expect(200)).body.zones).toEqual([]);
+    const left = (await http.get('/v1/admin/dispatch/zones').set(bearer('ops')).expect(200)).body.zones as { kind: string }[];
+    expect(left.map((x) => x.kind)).toEqual(['service']);
   });
 
   it('a customer books and pays in the app; the signed payment webhook releases the job', async () => {

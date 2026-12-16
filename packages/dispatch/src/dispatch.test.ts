@@ -33,6 +33,13 @@ beforeAll(async () => {
   db = await createTestDatabase();
   staff = (await db.pool.query(`INSERT INTO person (email, full_name) VALUES ('ops@x.com', 'Ops') RETURNING id`)).rows[0].id;
   await db.pool.query(`UPDATE product_setting SET live = true WHERE product_code = 'dispatch'`);
+  // Deliveries are only booked inside a service area: one around Abuja and Mararaba (not a real boundary).
+  await new DispatchService(db.pool, new SandboxRoutes(), checkout, new SandboxMessaging(), { codePepper: randomBytes(32), photos }, clock).zones.save(staff, {
+    kind: 'service',
+    name: 'Test area',
+    polygon: [[8.8, 7.2], [8.8, 8.0], [9.4, 8.0], [9.4, 7.2]],
+    sourceNote: 'Test service area, not real',
+  });
 });
 afterAll(async () => db?.drop());
 beforeEach(async () => {
