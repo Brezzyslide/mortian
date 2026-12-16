@@ -32,6 +32,14 @@ The rider completes a checklist in the app (Earnings tab); staff review it item 
 
 Assumptions taken (not confirmed): both financed and own-bike riders can ride, with no priority between them.
 
+## Service areas
+
+A delivery must start and end inside a **service area**: where we deliver. A pickup or drop-off outside every service area is refused at quote time (and again at booking), with the message "We don't deliver there yet. We deliver in <area names>." **With no service area drawn, no delivery can be booked anywhere**, so an app opened in Lagos or abroad never takes a booking no rider will collect. Staff-booked buy-and-deliver jobs go through the same check.
+
+Service areas live in the console under **Delivery zones → Service areas**, in the same table as restricted zones (`delivery_zone.kind = 'service'`, migration 0031), with the same versioning and audit. A zone keeps its kind across edits. Several areas can be drawn; either end may be in any of them.
+
+A restricted zone inside a service area still refuses: service areas say where we go, restricted zones where we must not.
+
 ## Restricted delivery zones
 
 Commercial motorcycles (okada) are banned in parts of the FCT, and bikes caught there are impounded and crushed. Deliveries are refused when the pickup or drop-off is inside a restricted zone:

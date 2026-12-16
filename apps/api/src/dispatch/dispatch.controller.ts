@@ -18,6 +18,8 @@ const STATUS: Partial<Record<DispatchError['code'], number>> = {
   own_job: HttpStatus.FORBIDDEN,
   amount_too_high: HttpStatus.BAD_REQUEST,
   restricted_zone: HttpStatus.UNPROCESSABLE_ENTITY,
+  no_service_area: HttpStatus.SERVICE_UNAVAILABLE,
+  outside_service_area: HttpStatus.UNPROCESSABLE_ENTITY,
   photo_required: HttpStatus.UNPROCESSABLE_ENTITY,
   invalid_photo: HttpStatus.UNPROCESSABLE_ENTITY,
 };

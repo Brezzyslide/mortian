@@ -34,6 +34,8 @@ export class DispatchError extends Error {
       | 'not_found'
       | 'not_live'
       | 'no_pricing'
+      | 'no_service_area'
+      | 'outside_service_area'
       | 'quote_expired'
       | 'quote_used'
       | 'invalid_phone'
@@ -223,12 +225,18 @@ export class DispatchService {
   /** Areas where commercial motorcycles are banned; no delivery starts or ends inside one. */
   readonly zones: DeliveryZoneService;
 
-  /** Refuses a pickup or drop-off inside a restricted zone, naming it, before anyone pays. */
+  /**
+   * Refuses, before anyone pays: a pickup or drop-off outside every service area (and every booking
+   * while none is drawn), and one inside a restricted zone, naming it.
+   */
   private async assertAllowed(pickup: Point, dropoff: Point, db: Queryable = this.pool) {
     for (const [p, what] of [
       [pickup, 'pickup'],
       [dropoff, 'drop-off'],
     ] as const) {
+      const served = await this.zones.served(p, db);
+      if (served.areas.length === 0) throw new DispatchError('no_service_area', 'We are not delivering anywhere yet.');
+      if (!served.inside) throw new DispatchError('outside_service_area', `We don't deliver there yet. We deliver in ${served.areas.join(', ')}. Choose a ${what} point inside it.`);
       const z = await this.zones.restrictedAt(p, db);
       if (z) throw new DispatchError('restricted_zone', `Motorcycles are not allowed in ${z.name}, so we cannot deliver there. Choose a ${what} point outside it.`);
     }

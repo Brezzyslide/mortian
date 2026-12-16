@@ -25,10 +25,11 @@ const Zone = z.object({
   polygon: z.array(z.array(z.number()).length(2)).min(3).max(501),
   sourceNote: z.string().trim().min(5).max(500),
 });
+const Add = Zone.extend({ kind: z.enum(['restricted', 'service']).default('restricted') });
 const Change = Zone.extend({ replacesVersion: z.number().int().min(1) });
 const Remove = z.object({ version: z.number().int().min(1), reason: z.string().trim().min(5).max(300) });
 
-/** Restricted delivery zones: where commercial motorcycles are banned. Staff keep the list current. */
+/** Delivery zones: service areas (where we deliver) and restricted zones (motorcycles banned). Staff keep both current. */
 @Controller('admin/dispatch/zones')
 export class ZonesController {
   constructor(@Inject(DispatchService) private readonly svc: DispatchService) {}
@@ -43,7 +44,7 @@ export class ZonesController {
   @Post()
   @HttpCode(201)
   add(@Body() body: unknown, @Auth() auth: AccessClaims) {
-    return this.svc.zones.save(auth.sub, parseBody(Zone, body));
+    return this.svc.zones.save(auth.sub, parseBody(Add, body));
   }
 
   @StaffRoles('dispatch_ops', 'manager')

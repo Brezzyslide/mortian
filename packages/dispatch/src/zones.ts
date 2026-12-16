@@ -55,8 +55,12 @@ export function validatePolygon(raw: unknown): LatLng[] {
   return pts;
 }
 
+/** restricted: motorcycles banned, deliveries refused inside. service: where we deliver, refused outside. */
+export type ZoneKind = 'restricted' | 'service';
+
 export interface Zone {
   zoneKey: string;
+  kind: ZoneKind;
   version: number;
   name: string;
   polygon: LatLng[];
@@ -64,7 +68,11 @@ export interface Zone {
   createdAt: Date;
 }
 
-/** Areas where commercial motorcycles are banned. Deliveries starting or ending inside are refused. */
+/**
+ * Delivery zones of two kinds. Service areas: where we deliver; a pickup or drop-off outside all of
+ * them is refused, and with none drawn every booking is. Restricted zones: where commercial
+ * motorcycles are banned; deliveries starting or ending inside are refused.
+ */
 export class DeliveryZoneService {
   constructor(
     private readonly pool: PoolLike,
@@ -72,19 +80,25 @@ export class DeliveryZoneService {
   ) {}
 
   async current(db: Queryable = this.pool): Promise<Zone[]> {
-    const { rows } = await db.query<{ zone_key: string; version: number; name: string; polygon: LatLng[]; source_note: string; created_at: Date }>(
-      'SELECT zone_key, version, name, polygon, source_note, created_at FROM delivery_zone WHERE retired_at IS NULL ORDER BY name',
+    const { rows } = await db.query<{ zone_key: string; kind: ZoneKind; version: number; name: string; polygon: LatLng[]; source_note: string; created_at: Date }>(
+      'SELECT zone_key, kind, version, name, polygon, source_note, created_at FROM delivery_zone WHERE retired_at IS NULL ORDER BY kind DESC, name',
     );
-    return rows.map((r) => ({ zoneKey: r.zone_key, version: r.version, name: r.name, polygon: r.polygon, sourceNote: r.source_note, createdAt: r.created_at }));
+    return rows.map((r) => ({ zoneKey: r.zone_key, kind: r.kind, version: r.version, name: r.name, polygon: r.polygon, sourceNote: r.source_note, createdAt: r.created_at }));
   }
 
   /** The restricted zone a point falls in, if any. */
   async restrictedAt(p: Point, db: Queryable = this.pool): Promise<Zone | null> {
-    return (await this.current(db)).find((z) => pointInPolygon(p, z.polygon)) ?? null;
+    return (await this.current(db)).find((z) => z.kind === 'restricted' && pointInPolygon(p, z.polygon)) ?? null;
+  }
+
+  /** Whether a point is inside a service area, and the areas' names (for the message when it is not). */
+  async served(p: Point, db: Queryable = this.pool): Promise<{ inside: boolean; areas: string[] }> {
+    const areas = (await this.current(db)).filter((z) => z.kind === 'service');
+    return { inside: areas.some((z) => pointInPolygon(p, z.polygon)), areas: areas.map((z) => z.name) };
   }
 
   /** Adds a zone, or (with zoneKey and the version it replaces) a new version of one. */
-  async save(staffId: string, input: { zoneKey?: string; replacesVersion?: number; name: string; polygon: unknown; sourceNote: string }): Promise<Zone> {
+  async save(staffId: string, input: { zoneKey?: string; replacesVersion?: number; kind?: ZoneKind; name: string; polygon: unknown; sourceNote: string }): Promise<Zone> {
     const polygon = validatePolygon(input.polygon);
     const name = input.name.trim();
     const sourceNote = input.sourceNote.trim();
@@ -94,11 +108,15 @@ export class DeliveryZoneService {
     return inTransaction(this.pool, async (tx) => {
       let zoneKey = input.zoneKey ?? randomUUID();
       let version = 1;
+      let kind: ZoneKind = input.kind ?? 'restricted';
       if (input.zoneKey) {
         const cur = (
-          await tx.query<{ id: string; version: number }>('SELECT id, version FROM delivery_zone WHERE zone_key = $1 AND retired_at IS NULL FOR UPDATE', [input.zoneKey])
+          await tx.query<{ id: string; version: number; kind: ZoneKind }>('SELECT id, version, kind FROM delivery_zone WHERE zone_key = $1 AND retired_at IS NULL FOR UPDATE', [input.zoneKey])
         ).rows[0];
         if (!cur) throw new ZoneError('not_found');
+        // A zone keeps its kind: turning a banned area into a service area by editing it is a mistake waiting to happen.
+        if (input.kind && input.kind !== cur.kind) throw new ZoneError('invalid', 'A zone cannot change kind. Add a new one instead.');
+        kind = cur.kind;
         // Two people editing at once: the second is told, not silently overwritten.
         if (cur.version !== input.replacesVersion) throw new ZoneError('stale', 'Someone changed this zone. Reload and try again.');
         await tx.query('UPDATE delivery_zone SET retired_at = $2, retired_by = $3 WHERE id = $1', [cur.id, now, staffId]);
@@ -106,8 +124,8 @@ export class DeliveryZoneService {
         zoneKey = input.zoneKey;
       }
       const { rows } = await tx.query<{ id: string }>(
-        `INSERT INTO delivery_zone (zone_key, version, name, polygon, source_note, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [zoneKey, version, name, JSON.stringify(polygon), sourceNote, staffId, now],
+        `INSERT INTO delivery_zone (zone_key, kind, version, name, polygon, source_note, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [zoneKey, kind, version, name, JSON.stringify(polygon), sourceNote, staffId, now],
       );
       await recordAudit(tx, {
         actorId: staffId,
@@ -115,9 +133,9 @@ export class DeliveryZoneService {
         action: version === 1 ? 'dispatch.zone_added' : 'dispatch.zone_changed',
         subjectType: 'delivery_zone',
         subjectId: rows[0]!.id,
-        details: { zoneKey, version, name, points: polygon.length, sourceNote },
+        details: { zoneKey, kind, version, name, points: polygon.length, sourceNote },
       });
-      return { zoneKey, version, name, polygon, sourceNote, createdAt: now };
+      return { zoneKey, kind, version, name, polygon, sourceNote, createdAt: now };
     });
   }
 
