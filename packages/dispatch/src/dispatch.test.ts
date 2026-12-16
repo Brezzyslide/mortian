@@ -751,7 +751,18 @@ describe('buy and deliver: deliveries the company books', () => {
 
 describe('push notifications', () => {
   const pushesTo = (personId: string) => messaging.sent.filter((m) => m.channel === 'push' && m.to === personId).map((m) => m.templateId);
-  const settle = () => new Promise((r) => setTimeout(r, 50));
+  // Alerts go out in the background (fire and forget). Wait until nothing new has been sent for a
+  // while, rather than a fixed pause: the more riders the shared test database holds, the longer a
+  // round of alerts takes, and a fixed 50 ms failed on slower CI machines.
+  const settle = async () => {
+    const deadline = Date.now() + 5000;
+    let seen = -1;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      if (messaging.sent.length === seen) return;
+      seen = messaging.sent.length;
+    }
+  };
 
   it('nearby online riders hear about a new job; far riders and the sender do not; the sender hears each step', async () => {
     const near = await activeRider('Near');
