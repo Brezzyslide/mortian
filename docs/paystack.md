@@ -30,15 +30,15 @@ Test mode: Paystack can only validate customers with live keys, so with a test k
 
 ## Turning it on
 
-**Staging (test keys):**
+**Staging (test keys): switched on.** Staging runs checkout and payouts on Paystack (`paymentsProvider: 'paystack'` in `infra/lib/stage.ts`); repayment accounts stay on the sandbox until Paystack enables dedicated accounts.
 
 1. Paystack dashboard, test mode:
-   - Settings → API keys & webhooks: copy the **test secret key** (`sk_test_…`).
-   - Webhook URL: `https://<staging host>/v1/webhooks/paystack`.
+   - Settings → API keys & webhooks: the **test secret key** (`sk_test_…`).
+   - Webhooks: destination `https://<staging host>/v1/webhooks/paystack`, events `charge.success`, `refund.processed`, `refund.failed`, `transfer.success`, `transfer.failed`, `transfer.reversed` (and the dedicated-account events for later).
    - Preferences: turn **off** "Confirm transfers before sending" (transfer OTP). With it on, payouts wait for an OTP nobody enters.
-2. AWS Secrets Manager, staging account: set the value of the secret described "Paystack secret key…" to the `sk_test_…` key. Plain text, no quotes.
-3. `infra/lib/stage.ts`: staging `paymentsProvider: 'paystack'` and, for repayment accounts, `collectionsProvider: 'paystack'`. Merge; the deploy picks it up. (Staging needs its public address configured, which sets the email domain and the return URL.)
-4. Optional, recommended: generate a webhook signing secret in the dashboard and add it as `PAYSTACK_WEBHOOK_SECRETS` (a change to `app-stack.ts` to pass it as a secret).
+2. Save the key in the secret described "Paystack secret key…" (af-south-1). From CloudShell, without the key appearing on screen or in history: `read -rsp 'Key: ' KEY; aws secretsmanager put-secret-value --region af-south-1 --secret-id <arn> --secret-string "$KEY"; unset KEY` (find the ARN with `aws secretsmanager list-secrets --filters Key=description,Values="Paystack secret key"`).
+3. The GitHub variable `STAGING_PUBLIC_BASE_URL` must be set (the CloudFront address until the domain is delegated). Paystack needs it for the receipt email domain and the page customers return to; a deploy refuses to switch to Paystack without it (`-c deploying=true`), and a plain `pnpm synth` warns.
+4. **Webhook signing secret (optional).** If the dashboard shows a `whsec_…` signing secret, save it the same way in the secret described "Paystack webhook signing secret…", then set `paystackWebhookSigning: true` for the stage and deploy. Only after the value is saved: the API refuses to start with anything but `whsec_…` in it. Until then webhooks are checked with the secret key (`X-Paystack-Signature`).
 
 **Production:** the same with `sk_live_…`, after the checklist passes on staging and Paystack has approved the business (go-live). Production refuses a test key, and every other stage refuses a live key.
 

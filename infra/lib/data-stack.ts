@@ -17,7 +17,7 @@ export interface DataStackProps extends StackProps {
 export class DataStack extends Stack {
   readonly db: rds.DatabaseInstance;
   readonly dbName = 'app';
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack', secrets.Secret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook', secrets.Secret>;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
@@ -70,6 +70,8 @@ export class DataStack extends Stack {
       // A placeholder until the real key is pasted in (Secrets Manager → Set secret value). Read only
       // when the stage's paymentsProvider is 'paystack'.
       paystack: gen('PaystackSecretKey', 'Paystack secret key: replace with sk_test_… (staging) or sk_live_… (production)'),
+      // The dashboard's webhook signing secret. Read only when the stage's paystackWebhookSigning is on.
+      paystackWebhook: gen('PaystackWebhookSecrets', 'Paystack webhook signing secret: replace with whsec_… from the dashboard'),
     };
   }
 }

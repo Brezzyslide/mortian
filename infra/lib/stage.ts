@@ -19,6 +19,12 @@ export interface StageSettings {
   readonly paymentsProvider: 'sandbox' | 'paystack';
   /** Loan repayment accounts. 'paystack' needs the same secret, and Paystack's go-live for dedicated accounts. */
   readonly collectionsProvider: 'sandbox' | 'paystack';
+  /**
+   * Check Paystack webhooks with the dashboard's signing secret (whsec_…) instead of the secret key.
+   * Turn on only after the PaystackWebhookSecrets secret holds the real whsec_ value: the API refuses
+   * to start with anything else in it.
+   */
+  readonly paystackWebhookSigning: boolean;
 }
 
 export const STAGES: Record<'staging' | 'prod', StageSettings> = {
@@ -35,8 +41,10 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     desiredCount: 1,
     maxCount: 2,
     logRetentionDays: 30,
-    paymentsProvider: 'sandbox',
+    // Test mode: the PaystackSecretKey secret holds sk_test_… (docs/paystack.md).
+    paymentsProvider: 'paystack',
     collectionsProvider: 'sandbox',
+    paystackWebhookSigning: false,
   },
   prod: {
     stage: 'prod',
@@ -53,5 +61,6 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     logRetentionDays: 365,
     paymentsProvider: 'sandbox',
     collectionsProvider: 'sandbox',
+    paystackWebhookSigning: false,
   },
 };
