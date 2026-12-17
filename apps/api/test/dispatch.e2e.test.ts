@@ -249,6 +249,13 @@ describe('dispatch over HTTP', () => {
     const file = await http.get(`/v1/admin/dispatch/jobs/${ref}/photos/${photos[0].id}`).set(bearer('ops')).expect(200);
     expect(file.headers['content-type']).toBe('image/jpeg');
     await http.get(`/v1/admin/dispatch/jobs/${ref}/photos`).set(bearer('sender')).expect(403);
+    // The sender sees the proof: both photos and the confirmation, and can open the photos of their own delivery only.
+    const view = (await http.get(`/v1/me/dispatch/jobs/${ref}`).set(bearer('sender')).expect(200)).body;
+    expect(view.proof).toMatchObject({ pickupPhoto: { id: expect.any(String) }, dropoffPhoto: { id: expect.any(String) }, confirmedWithCodeAt: expect.any(String) });
+    const mine = await http.get(`/v1/me/dispatch/jobs/${ref}/photos/${view.proof.dropoffPhoto.id}`).set(bearer('sender')).expect(200);
+    expect(mine.headers['content-type']).toBe('image/jpeg');
+    await http.get(`/v1/me/dispatch/jobs/${ref}/photos/${view.proof.dropoffPhoto.id}`).set(bearer('rider')).expect(404);
+    expect(messaging.sent.find((m) => m.templateId === 'dispatch_delivered' && m.vars['reference'] === ref)).toBeTruthy();
     await http.get('/v1/admin/dispatch/jobs').set(bearer('rider')).expect(403);
     expect((await http.post(`/v1/me/dispatch/jobs/${ref}/cancel`).set(bearer('sender')).send({ reason: 'too late' }).expect(409)).body.error).toBe('invalid_status');
   });

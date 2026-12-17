@@ -12,6 +12,7 @@ const STATUS: Partial<Record<DispatchError['code'], number>> = {
   not_live: HttpStatus.SERVICE_UNAVAILABLE,
   no_pricing: HttpStatus.SERVICE_UNAVAILABLE,
   invalid_phone: HttpStatus.BAD_REQUEST,
+  invalid_contact: HttpStatus.BAD_REQUEST,
   code_invalid: HttpStatus.UNPROCESSABLE_ENTITY,
   code_locked: HttpStatus.LOCKED,
   same_person: HttpStatus.FORBIDDEN,
@@ -49,6 +50,8 @@ const Book = z.object({
   paymentMethod: z.enum(['cash', 'in_app']),
   recipientName: z.string().trim().min(2).max(120),
   recipientPhone: z.string().min(7).max(20),
+  /** Someone other than the sender hands the parcel over; null or absent: the sender does. */
+  pickupContact: z.object({ name: z.string().max(120), phone: z.string().max(20) }).nullable().optional(),
   packageNote: z.string().trim().max(300).nullable().optional(),
   /** Size, type, value, fragile, the prohibited-list version confirmed; checked by validateParcel. */
   parcel: z
@@ -148,6 +151,13 @@ export class DispatchController {
   @Get('me/dispatch/jobs/:ref')
   one(@Param('ref') ref: string, @Auth() auth: AccessClaims) {
     return this.svc.customerView(customer(auth), parseBody(Ref, ref));
+  }
+
+  /** The rider's pickup or drop-off photo of the sender's own delivery (proof it was handled). */
+  @Get('me/dispatch/jobs/:ref/photos/:id')
+  async myPhoto(@Param('ref') ref: string, @Param('id') id: string, @Auth() auth: AccessClaims, @Res() res: Response) {
+    const f = await this.svc.customerJobPhotoFile(customer(auth), parseBody(Ref, ref), parseBody(z.uuid(), id));
+    res.set({ 'content-type': f.contentType, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }).send(f.body);
   }
 
   @Post('me/dispatch/jobs/:ref/cancel')

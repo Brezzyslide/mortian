@@ -1,6 +1,6 @@
 import { toKobo } from './Application';
 import { useEffect, useState } from 'react';
-import { api, message } from './api';
+import { api, fetchBlob, message } from './api';
 import { MapPicker, type Place } from './MapPicker';
 import { LiveMap, type LatLng, type Pin } from './LiveMap';
 import { CopyButton, ErrorBox, naira, useAction } from './ui';
@@ -24,6 +24,15 @@ export interface Delivery {
   cancelReason: string | null;
   payUrl: string | null;
   refund: { amountKobo: string; status: 'in_progress' | 'refunded'; refundedAt: string | null } | null;
+  /** Someone other than the sender hands it over (phone masked). Older API versions leave it out. */
+  pickupContact?: { name: string; phone: string } | null;
+  /** How the delivery was checked. Older API versions leave it out. */
+  proof?: {
+    pickupPhoto: { id: string; capturedAt: string } | null;
+    dropoffPhoto: { id: string; capturedAt: string } | null;
+    pickedUpAt: string | null;
+    confirmedWithCodeAt: string | null;
+  };
 }
 
 export const DELIVERY_STATUS: Record<Delivery['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral'; explain: string }> = {
@@ -93,6 +102,12 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  // Who hands the parcel to the rider: the sender, or someone else (shop staff, a relative).
+  const [handover, setHandover] = useState<'me' | 'someone'>('me');
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  // Book only after the sender has seen the details back: a mistyped number is caught before paying.
+  const [confirming, setConfirming] = useState(false);
   const [packageNote, setPackageNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'in_app'>('cash');
   const [size, setSize] = useState<keyof typeof SIZES | ''>('');
@@ -129,6 +144,7 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
           paymentMethod,
           recipientName: recipientName.trim(),
           recipientPhone,
+          ...(handover === 'someone' ? { pickupContact: { name: contactName.trim(), phone: contactPhone } } : {}),
           packageNote: packageNote.trim() || null,
           parcel: {
             size,
@@ -146,7 +162,10 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
 
   return (
     <section>
-      <button className="link" onClick={() => (step === 'pickup' ? go('/app/') : setStep(step === 'details' ? 'dropoff' : 'pickup'))}>
+      <button
+        className="link"
+        onClick={() => (confirming ? setConfirming(false) : step === 'pickup' ? go('/app/') : setStep(step === 'details' ? 'dropoff' : 'pickup'))}
+      >
         ← Back
       </button>
       <h1>Send a parcel</h1>
@@ -177,11 +196,44 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
         </>
       )}
 
-      {step === 'details' && quote && (
+      {step === 'details' && quote && confirming && (
+        <div className="stack">
+          {notice && (
+            <div className="notice" role="status">
+              {notice}
+            </div>
+          )}
+          <h2>Check before you book</h2>
+          <div className="panel confirm">
+            <ConfirmRow label="Pickup" value={pickup?.address ?? ''} />
+            <ConfirmRow
+              label="Handed to the rider by"
+              value={handover === 'someone' ? `${contactName.trim()}, ${contactPhone.trim()}` : 'You'}
+              note={handover === 'someone' ? 'We text them the pickup code when a rider is on the way.' : undefined}
+            />
+            <ConfirmRow label="Drop-off" value={dropoff?.address ?? ''} />
+            <ConfirmRow label="Recipient" value={`${recipientName.trim()}, ${recipientPhone.trim()}`} note="We text this number the code that confirms delivery. Check it is right." />
+            <ConfirmRow
+              label="Parcel"
+              value={[size && SIZES[size], category && CATEGORIES[category], fragile ? 'Fragile' : null, valueKobo ? `worth ${naira(valueKobo)}` : null].filter(Boolean).join(' · ')}
+            />
+            <ConfirmRow label="Payment" value={paymentMethod === 'cash' ? 'Cash to the rider at pickup' : 'Pay now (card or transfer)'} />
+          </div>
+          <button disabled={a.busy} onClick={() => void book()}>
+            Book for {naira(quote.fareKobo)}
+          </button>
+          <button className="secondary" onClick={() => (setNotice(null), setConfirming(false))}>
+            Change details
+          </button>
+        </div>
+      )}
+
+      {step === 'details' && quote && !confirming && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void book();
+            setNotice(null);
+            setConfirming(true);
           }}
         >
           {notice && (
@@ -208,6 +260,28 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
             <input value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} inputMode="tel" placeholder="0803 123 4567" required />
           </label>
           <p className="small muted">We text them a code to give the rider when the parcel arrives.</p>
+          <fieldset>
+            <legend>Who hands it to the rider?</legend>
+            <label className="radio">
+              <input type="radio" name="handover" checked={handover === 'me'} onChange={() => setHandover('me')} /> Me
+            </label>
+            <label className="radio">
+              <input type="radio" name="handover" checked={handover === 'someone'} onChange={() => setHandover('someone')} /> Someone else
+            </label>
+          </fieldset>
+          {handover === 'someone' && (
+            <>
+              <label>
+                Their name
+                <input value={contactName} onChange={(e) => setContactName(e.target.value)} autoComplete="off" required minLength={2} maxLength={80} />
+              </label>
+              <label>
+                Their phone
+                <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} inputMode="tel" placeholder="0803 123 4567" required />
+              </label>
+              <p className="small muted">The rider calls them, and we text them the pickup code when a rider is on the way.</p>
+            </>
+          )}
           <fieldset>
             <legend>How big is it?</legend>
             {(Object.keys(SIZES) as (keyof typeof SIZES)[]).map((k) => (
@@ -269,8 +343,20 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
               <input type="radio" name="pay" checked={paymentMethod === 'in_app'} onChange={() => setPaymentMethod('in_app')} /> Pay now (card or transfer)
             </label>
           </fieldset>
-          <button disabled={a.busy || recipientName.trim().length < 2 || recipientPhone.trim().length < 7 || !size || !category || !valueKobo || !noProhibited || (overCap && !ownRisk)}>
-            Book for {naira(quote.fareKobo)}
+          <button
+            disabled={
+              a.busy ||
+              recipientName.trim().length < 2 ||
+              recipientPhone.trim().length < 7 ||
+              (handover === 'someone' && (contactName.trim().length < 2 || contactPhone.trim().length < 7)) ||
+              !size ||
+              !category ||
+              !valueKobo ||
+              !noProhibited ||
+              (overCap && !ownRisk)
+            }
+          >
+            Check details
           </button>
         </form>
       )}
@@ -279,7 +365,16 @@ export function SendParcel({ go }: { go: (p: string) => void }) {
   );
 }
 
-/** One delivery: status, codes, rider, pay or cancel. Refreshes every 15 seconds while it is moving. */
+function ConfirmRow({ label, value, note }: { label: string; value: string; note?: string | undefined }) {
+  return (
+    <div className="confirm-row">
+      <span className="small muted">{label}</span>
+      <strong>{value}</strong>
+      {note && <span className="small muted">{note}</span>}
+    </div>
+  );
+}
+
 /** Pickup (A), drop-off (B), and the rider while they are on the job. */
 function DeliveryMap({ d }: { d: Delivery }) {
   const m = d.map!;
@@ -310,6 +405,57 @@ function DeliveryMap({ d }: { d: Delivery }) {
   );
 }
 
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
+
+/** The rider's photos at each end, and how the drop-off was confirmed. */
+function Proof({ d }: { d: Delivery }) {
+  const p = d.proof!;
+  return (
+    <div className="panel">
+      <h2>Proof of delivery</h2>
+      {p.confirmedWithCodeAt && (
+        <p className="small">
+          Delivered at {timeOf(p.confirmedWithCodeAt)}, confirmed with the code we texted to {d.recipient.name} ({d.recipient.phone}).
+        </p>
+      )}
+      <div className="proof-photos">
+        {p.pickupPhoto && <ProofPhoto reference={d.reference} photo={p.pickupPhoto} label="At pickup" />}
+        {p.dropoffPhoto && <ProofPhoto reference={d.reference} photo={p.dropoffPhoto} label="At drop-off" />}
+      </div>
+    </div>
+  );
+}
+
+/** A photo fetched with the session (an <img> cannot send it), shown from a local object URL. */
+function ProofPhoto({ reference, photo, label }: { reference: string; photo: { id: string; capturedAt: string }; label: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let u: string | null = null;
+    let cancelled = false;
+    fetchBlob(`/me/dispatch/jobs/${reference}/photos/${photo.id}`)
+      .then((b) => {
+        if (cancelled) return;
+        u = URL.createObjectURL(b);
+        setUrl(u);
+      })
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [reference, photo.id]);
+  return (
+    <figure className="proof-photo">
+      {url ? <img src={url} alt={`Rider's photo of the parcel ${label.toLowerCase()}`} /> : <div className="proof-wait">{failed ? 'Photo not available' : 'Loading photo…'}</div>}
+      <figcaption className="small muted">
+        {label}, {timeOf(photo.capturedAt)}
+      </figcaption>
+    </figure>
+  );
+}
+
+/** One delivery: status, codes, rider, pay or cancel. Refreshes every 15 seconds while it is moving. */
 export function DeliveryView({ reference, go }: { reference: string; go: (p: string) => void }) {
   const [d, setD] = useState<Delivery | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -381,9 +527,15 @@ export function DeliveryView({ reference, go }: { reference: string; go: (p: str
             </div>
           )}
 
+          {d.proof && (d.proof.pickupPhoto || d.proof.dropoffPhoto || d.proof.confirmedWithCodeAt) && <Proof d={d} />}
+
           {d.pickupCode && (
             <div className="panel">
-              <div className="small muted">Pickup code: give it to the rider when they collect the parcel</div>
+              <div className="small muted">
+                {d.pickupContact
+                  ? `Pickup code: ${d.pickupContact.name} gives it to the rider. We text it to them (${d.pickupContact.phone}) when a rider is on the way.`
+                  : 'Pickup code: give it to the rider when they collect the parcel'}
+              </div>
               <div className="row">
                 <strong className="code">{d.pickupCode}</strong>
                 <CopyButton text={d.pickupCode} />

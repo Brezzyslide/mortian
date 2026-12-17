@@ -101,6 +101,15 @@ export async function uploadFile<T>(path: string, file: Blob, headers: Record<st
   return json as T;
 }
 
+/** A protected file (e.g. a delivery photo) with the current session, for an object URL. */
+export async function fetchBlob(path: string, retried = false): Promise<Blob> {
+  if (!accessToken && !retried && hasStoredSession()) await refresh();
+  const r = await fetch(`${API_ORIGIN}/v1${path}`, { headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {} });
+  if (r.status === 401 && !retried && (await refresh())) return fetchBlob(path, true);
+  if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => null));
+  return r.blob();
+}
+
 export async function logout(): Promise<void> {
   const token = storedRefresh();
   setSession(null);

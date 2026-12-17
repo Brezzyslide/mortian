@@ -183,6 +183,17 @@ fieldset.place legend { font-size: 20px; font-weight: 800; }
 .steps li { flex: 1; padding-top: 10px; border-top: 6px solid var(--wash); border-radius: 3px; font-size: 13px; font-weight: 700; color: var(--muted); }
 .steps li.current { border-top-color: var(--accent); color: var(--ink); }
 
+/* Booking: the details read back before paying. */
+.confirm { gap: 14px; }
+.confirm-row { display: flex; flex-direction: column; gap: 2px; }
+.confirm-row strong { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+
+/* Proof of delivery: the rider's photos, side by side. */
+.proof-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.proof-photo { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.proof-photo img, .proof-wait { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--radius-sm); background: var(--wash); }
+.proof-wait { display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
+
 /* ---------- tabs: a dark bar floating above the bottom edge ---------- */
 main.with-tabs { padding-bottom: calc(108px + env(safe-area-inset-bottom)); }
 .tabbar {

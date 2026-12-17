@@ -5,7 +5,7 @@ import { formatNaira, kobo } from '@project/domain';
 import { maskPhone, normalizeNigerianMobile, recordAudit, type PoolLike, type Queryable } from '@project/identity';
 import { accountBalance, postEntryInTx, type LedgerLine } from '@project/ledger';
 import { RiderOnboardingService } from './onboarding.js';
-import { lagosDay } from './time.js';
+import { lagosDay, lagosTime } from './time.js';
 import { DeliveryZoneService } from './zones.js';
 import { canCarry, currentProhibitedList, validateParcel, type Parcel, type ParcelInput, type RefusalReason, REFUSAL_REASONS } from './parcels.js';
 
@@ -34,6 +34,7 @@ export class DispatchError extends Error {
       | 'not_found'
       | 'not_live'
       | 'no_pricing'
+      | 'invalid_contact'
       | 'quote_expired'
       | 'quote_used'
       | 'invalid_phone'
@@ -120,6 +121,9 @@ interface JobRow {
   fare_kobo: string;
   commission_kobo: string;
   recipient_phone: string;
+  recipient_name: string;
+  pickup_contact_name: string | null;
+  pickup_contact_phone: string | null;
   pickup_attempts: number;
   delivery_attempts: number;
   dropoff_lat: number;
@@ -469,10 +473,27 @@ export class DispatchService {
 
   async book(
     customerId: string,
-    input: { quoteId: string; paymentMethod: 'cash' | 'in_app'; recipientName: string; recipientPhone: string; packageNote?: string | null; parcel: ParcelInput | null | undefined },
+    input: {
+      quoteId: string;
+      paymentMethod: 'cash' | 'in_app';
+      recipientName: string;
+      recipientPhone: string;
+      /** Someone other than the sender hands the parcel over. Absent: the sender does. */
+      pickupContact?: { name: string; phone: string } | null;
+      packageNote?: string | null;
+      parcel: ParcelInput | null | undefined;
+    },
   ) {
     const phone = normalizeNigerianMobile(input.recipientPhone);
     if (!phone) throw new DispatchError('invalid_phone', 'Enter the recipient’s Nigerian mobile number');
+    let contact: { name: string; phone: string } | null = null;
+    if (input.pickupContact) {
+      const name = input.pickupContact.name.trim();
+      const cPhone = normalizeNigerianMobile(input.pickupContact.phone);
+      if (name.length < 2 || name.length > 80) throw new DispatchError('invalid_contact', 'Enter the name of the person handing the parcel over');
+      if (!cPhone) throw new DispatchError('invalid_contact', 'Enter the Nigerian mobile number of the person handing the parcel over');
+      contact = { name, phone: cPhone };
+    }
     const job = await inTx(this.pool, async (tx) => {
       const q = (
         await tx.query<{ id: string; fare_kobo: string; commission_kobo: string; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number; liability_cap_kobo: string }>(
@@ -500,7 +521,8 @@ export class DispatchService {
             ...parcelValues(parcel, q.liability_cap_kobo),
           ],
         );
-        await this.event(tx, id, 'booked', customerId, null, { paymentMethod: input.paymentMethod, parcel: parcelDetails(parcel) });
+        if (contact) await tx.query('UPDATE dispatch_job SET pickup_contact_name = $2, pickup_contact_phone = $3 WHERE id = $1', [id, contact.name, contact.phone]);
+        await this.event(tx, id, 'booked', customerId, null, { paymentMethod: input.paymentMethod, parcel: parcelDetails(parcel), handOverBy: contact ? 'someone_else' : 'sender' });
         return rows[0]!;
       } catch (e) {
         if ((e as { constraint?: string }).constraint === 'dispatch_job_quote_id_key') throw new DispatchError('quote_used', 'This quote has already been booked');
@@ -753,8 +775,10 @@ export class DispatchService {
       liability_cap_kobo: string | null; over_cap_accepted: boolean | null; prohibited_list_version: number | null; refused_reason: string | null; refused_note: string | null;
       pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number;
       rider_lat: number | null; rider_lng: number | null; rider_seen_at: Date | null;
+      pickup_contact_name: string | null; pickup_contact_phone: string | null; picked_up_at: Date | null;
     }>(
       `SELECT j.id, j.reference, j.status, j.payment_method, j.fare_kobo, j.recipient_name, j.recipient_phone, j.pay_url,
+              j.pickup_contact_name, j.pickup_contact_phone, j.picked_up_at,
               q.pickup_lat, q.pickup_lng, q.dropoff_lat, q.dropoff_lng, r.last_lat AS rider_lat, r.last_lng AS rider_lng, r.last_seen_at AS rider_seen_at,
               j.parcel_size, j.parcel_category, j.declared_value_kobo, j.fragile, j.liability_cap_kobo, j.over_cap_accepted, j.prohibited_list_version,
               j.refused_reason, j.refused_note,
@@ -783,6 +807,7 @@ export class DispatchService {
       distanceMeters: j.distance_m,
       map: { pickup: { lat: j.pickup_lat, lng: j.pickup_lng }, dropoff: { lat: j.dropoff_lat, lng: j.dropoff_lng }, rider: riderAt },
       recipient: { name: j.recipient_name, phone: maskPhone(j.recipient_phone) },
+      pickupContact: j.pickup_contact_name && j.pickup_contact_phone ? { name: j.pickup_contact_name, phone: maskPhone(j.pickup_contact_phone) } : null,
       rider: j.rider_ref ? { reference: j.rider_ref, name: j.rider_name, phone: ['accepted', 'picked_up'].includes(j.status) ? j.rider_phone : null } : null,
       // The sender gives the pickup code to the rider; the delivery code goes to the recipient.
       // For a delivery the company booked, the customer is the recipient: staff hold the pickup code.
@@ -806,7 +831,44 @@ export class DispatchService {
       // Only while it can still be paid.
       payUrl: j.status === 'awaiting_payment' ? j.pay_url : null,
       refund: await this.customerRefund(j.id),
+      proof: await this.customerProof(j.id, j.status, j.picked_up_at, j.delivered_at),
     };
+  }
+
+  /**
+   * What the sender sees of how the delivery was checked: the rider's latest photo at each end (when
+   * taken) and that the drop-off was confirmed with the code only the recipient was sent.
+   * No locations: the rider's position is not the sender's to keep.
+   */
+  private async customerProof(jobId: string, status: string, pickedUpAt: Date | null, deliveredAt: Date | null) {
+    const { rows } = await this.pool.query<{ id: string; stage: 'pickup' | 'dropoff'; captured_at: Date }>(
+      `SELECT DISTINCT ON (stage) id, stage, captured_at FROM dispatch_job_photo WHERE job_id = $1 ORDER BY stage, uploaded_at DESC`,
+      [jobId],
+    );
+    const photo = (stage: 'pickup' | 'dropoff') => {
+      const r = rows.find((x) => x.stage === stage);
+      return r ? { id: r.id, capturedAt: r.captured_at } : null;
+    };
+    return {
+      pickupPhoto: photo('pickup'),
+      dropoffPhoto: photo('dropoff'),
+      pickedUpAt,
+      // A delivery can only be completed with the recipient's code (deliver), so delivered means confirmed.
+      confirmedWithCodeAt: status === 'delivered' ? deliveredAt : null,
+    };
+  }
+
+  /** A photo of the sender's own delivery (the rider's pickup or drop-off photo). */
+  async customerJobPhotoFile(customerId: string, reference: string, photoId: string): Promise<{ body: Buffer; contentType: string }> {
+    const r = (
+      await this.pool.query<{ storage_key: string; content_type: string }>(
+        `SELECT ph.storage_key, ph.content_type FROM dispatch_job_photo ph JOIN dispatch_job j ON j.id = ph.job_id
+          WHERE j.reference = $1 AND j.customer_id = $2 AND ph.id = $3`,
+        [reference, customerId, photoId],
+      )
+    ).rows[0];
+    if (!r) throw new DispatchError('not_found');
+    return { body: await this.opts.photos.get(r.storage_key), contentType: r.content_type };
   }
 
   /** What the customer sees of a refund: done, or on its way (failures are finance's to chase). */
@@ -1163,9 +1225,18 @@ export class DispatchService {
         throw e;
       }
       await this.event(tx, job.id, 'accepted', riderId, r.last_lat !== null ? { lat: r.last_lat, lng: r.last_lng! } : null, {});
-      return { reference, status: 'accepted', customerId: job.customer_id, riderName: (await tx.query<{ full_name: string | null }>('SELECT full_name FROM person WHERE id = $1', [riderId])).rows[0]?.full_name ?? 'A rider' };
-    }).then(({ customerId, riderName, ...r }) => {
+      const names = (
+        await tx.query<{ rider: string | null; sender: string | null }>('SELECT (SELECT full_name FROM person WHERE id = $1) AS rider, (SELECT full_name FROM person WHERE id = $2) AS sender', [riderId, job.customer_id])
+      ).rows[0]!;
+      return { reference, status: 'accepted', customerId: job.customer_id, riderName: names.rider ?? 'A rider', senderName: names.sender ?? 'the sender', job };
+    }).then(async ({ customerId, riderName, senderName, job, ...r }) => {
       this.push(customerId, 'push_job_accepted', { reference, rider: riderName });
+      // Someone else hands it over: they need the pickup code, and to know a rider is coming.
+      if (job.pickup_contact_phone && job.pickup_contact_name) {
+        await this.messaging
+          .send('sms', job.pickup_contact_phone, 'dispatch_pickup_code', { name: job.pickup_contact_name, sender: senderName, rider: riderName, reference, code: this.code(job.id, 'pickup') })
+          .catch(() => undefined);
+      }
       return r;
     });
   }
@@ -1257,8 +1328,13 @@ export class DispatchService {
         collectCashKobo: locked.payment_method === 'cash' ? fare.toString() : '0',
         flaggedFarFromDropoff: offBy > DROPOFF_FLAG_METERS,
       };
-    }).then((r) => {
+    }).then(async (r) => {
       this.push(job.customer_id, 'push_job_delivered', { reference });
+      // The sender hears it was delivered and how it was confirmed; the photos are in the app.
+      const sender = (await this.pool.query<{ phone: string | null }>('SELECT phone FROM person WHERE id = $1', [job.customer_id])).rows[0]?.phone;
+      if (sender && job.payment_method !== 'company') {
+        await this.messaging.send('sms', sender, 'dispatch_delivered', { reference, recipient: job.recipient_name, time: lagosTime(this.clock()) }).catch(() => undefined);
+      }
       return r;
     });
   }
@@ -1409,7 +1485,8 @@ export class DispatchService {
               EXISTS (SELECT 1 FROM dispatch_job_photo ph WHERE ph.job_id = j.id AND ph.stage = 'pickup') AS "pickupPhoto",
               EXISTS (SELECT 1 FROM dispatch_job_photo ph WHERE ph.job_id = j.id AND ph.stage = 'dropoff') AS "dropoffPhoto",
               CASE WHEN j.status = 'picked_up' THEN j.recipient_phone END AS "recipientPhone",
-              c.full_name AS "senderName", c.phone AS "senderPhone"
+              COALESCE(j.pickup_contact_name, c.full_name) AS "senderName", COALESCE(j.pickup_contact_phone, c.phone) AS "senderPhone",
+              (j.pickup_contact_name IS NOT NULL) AS "handOverBySomeoneElse"
          FROM dispatch_job j JOIN dispatch_quote q ON q.id = j.quote_id JOIN person c ON c.id = j.customer_id
         WHERE j.rider_id = $1 AND j.status IN ('accepted', 'picked_up')`,
       [riderId],
