@@ -3,13 +3,47 @@ import webpush from 'web-push';
 import type { AdapterInfo, Channel, Messaging } from '@project/adapters';
 import { brand } from '@project/domain';
 
-/** What each push says. Short: a lock screen shows about two lines. */
+const DOCUMENT: Record<string, string> = {
+  national_id: 'national ID card',
+  nin_slip: 'NIN slip',
+  voters_card: "voter's card",
+  passport: 'passport',
+  drivers_licence: "driver's licence",
+  motorcycle_insurance: 'motorcycle insurance',
+  vehicle_licence: 'vehicle licence',
+};
+const doc = (k: string | undefined) => DOCUMENT[k ?? ''] ?? 'document';
+
+/**
+ * What each in-app message says: shown as a push (short: a lock screen shows about two lines) and kept
+ * in the person's inbox. These replace SMS for messages to our own customers and riders; texts to third
+ * parties and compliance notices stay SMS (docs/integrations.md).
+ */
 const TEMPLATES: Record<string, (v: Record<string, string>) => { title: string; body: string; url: string }> = {
   push_job_nearby: (v) => ({ title: 'New job near you', body: `Earn ${v.earning} · from ${v.pickup}`, url: '/app/trips' }),
   push_job_accepted: (v) => ({ title: 'A rider is coming', body: `${v.rider} accepted ${v.reference}.`, url: `/app/deliveries/${v.reference}` }),
   push_job_picked_up: (v) => ({ title: 'Picked up', body: `${v.reference} is on its way.`, url: `/app/deliveries/${v.reference}` }),
-  push_job_delivered: (v) => ({ title: 'Delivered', body: `${v.reference} has been delivered.`, url: `/app/deliveries/${v.reference}` }),
+  push_job_delivered: (v) => ({
+    title: 'Delivered',
+    body: v.recipient
+      ? `${v.reference} was delivered to ${v.recipient}${v.time ? ` at ${v.time}` : ''}, confirmed with their code. See the photos.`
+      : `${v.reference} has been delivered.`,
+    url: `/app/deliveries/${v.reference}`,
+  }),
   push_payment_received: (v) => ({ title: 'Payment received', body: `${v.amount} for ${v.reference}. Thank you.`, url: `/app/accounts/${v.reference}` }),
+  // The checkout page, outside the app: only ever a provider link we created (https).
+  push_commission_link: (v) => ({ title: 'Commission to pay', body: `You owe ${v.amount} commission from cash deliveries. Tap to pay.`, url: v.url?.startsWith('https://') ? v.url : '/app/earnings' }),
+  push_id_expiring: (v) => ({
+    title: 'Your ID expires soon',
+    body: `Your ${doc(v.document)} expires on ${v.expiresOn} (in ${v.days} day${v.days === '1' ? '' : 's'}). Upload the new one to keep applying.`,
+    url: '/app/profile',
+  }),
+  push_rider_document_expiring: (v) => ({
+    title: 'Document expiring',
+    body: `Your ${doc(v.document)} expires on ${v.expiresOn} (in ${v.days} day${v.days === '1' ? '' : 's'}). Upload the renewed one so you can keep riding.`,
+    url: '/app/earnings',
+  }),
+  push_rider_suspended: (v) => ({ title: "You can't take jobs right now", body: v.reason ?? 'A required document is missing or expired.', url: '/app/earnings' }),
 };
 
 export function renderPush(templateId: string, vars: Record<string, string>) {
@@ -53,6 +87,12 @@ export class PushMessaging implements Messaging {
     if (channel !== 'push') return this.inner.send(channel, to, templateId, vars);
     const recorded = await this.inner.send('push', to, templateId, vars).catch(() => ({ id: 'unrecorded' }));
     const msg = renderPush(templateId, vars);
+    // Kept in the person's inbox first: it is there when they open the app even if the push never arrives.
+    if (msg) {
+      await this.pool
+        .query('INSERT INTO notification (person_id, template_id, title, body, url) VALUES ($1, $2, $3, $4, $5)', [to, templateId, msg.title, msg.body.slice(0, 500), msg.url])
+        .catch(() => undefined);
+    }
     if (!this.sender || !msg) return recorded;
     const subs = await this.pool.query<{ id: string; endpoint: string; p256dh: string; auth: string }>(
       'SELECT id, endpoint, p256dh, auth FROM push_subscription WHERE person_id = $1',

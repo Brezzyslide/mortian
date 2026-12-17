@@ -255,7 +255,10 @@ describe('dispatch over HTTP', () => {
     const mine = await http.get(`/v1/me/dispatch/jobs/${ref}/photos/${view.proof.dropoffPhoto.id}`).set(bearer('sender')).expect(200);
     expect(mine.headers['content-type']).toBe('image/jpeg');
     await http.get(`/v1/me/dispatch/jobs/${ref}/photos/${view.proof.dropoffPhoto.id}`).set(bearer('rider')).expect(404);
-    expect(messaging.sent.find((m) => m.templateId === 'dispatch_delivered' && m.vars['reference'] === ref)).toBeTruthy();
+    // The sender hears in the app, not by SMS.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(messaging.sent.find((m) => m.templateId === 'push_job_delivered' && m.vars['reference'] === ref)).toMatchObject({ channel: 'push', vars: { recipient: expect.any(String) } });
+    expect(messaging.sent.some((m) => m.channel === 'sms' && m.vars['reference'] === ref && m.templateId !== 'dispatch_delivery_code')).toBe(false);
     await http.get('/v1/admin/dispatch/jobs').set(bearer('rider')).expect(403);
     expect((await http.post(`/v1/me/dispatch/jobs/${ref}/cancel`).set(bearer('sender')).send({ reason: 'too late' }).expect(409)).body.error).toBe('invalid_status');
   });
@@ -293,7 +296,7 @@ describe('a rider paying back commission owed from cash jobs, over HTTP', () => 
     await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('ops')).send({ amountKobo: '900001' }).expect(400);
     const link = await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('ops')).send({ amountKobo: '500000' }).expect(201);
     expect(link.body).toMatchObject({ amountKobo: '500000', reference: expect.stringMatching(/^RS-\d{6}$/) });
-    expect(messaging.sent.find((m) => m.templateId === 'rider_commission_link')).toMatchObject({ vars: { amount: '₦5,000.00', reference: link.body.reference } });
+    expect(messaging.sent.find((m) => m.templateId === 'push_commission_link')).toMatchObject({ channel: 'push', to: personId, vars: { amount: '₦5,000.00', reference: link.body.reference } });
     expect((await http.post(`/v1/admin/dispatch/riders/${personId}/settlement-link`).set(bearer('fin')).send({}).expect(409)).body.error).toBe('link_open');
     await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('ops')).send({ reference: link.body.reference, amountKobo: '500000' }).expect(403);
     const paid = await http.post('/v1/admin/payments/sandbox/checkout').set(bearer('fin')).send({ reference: link.body.reference, amountKobo: '500000' }).expect(200);

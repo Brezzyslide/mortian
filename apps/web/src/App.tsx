@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Bell, Inbox, useUnread } from './Inbox';
 import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
 import { nativeLocation } from './platform';
@@ -110,7 +111,7 @@ const FINISHED = new Set(['declined', 'withdrawn', 'settled', 'title_transferred
 
 // ---------------- routing (no library) ----------------
 
-type Route = { name: 'home' } | { name: 'signin' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string };
+type Route = { name: 'home' } | { name: 'signin' } | { name: 'trips' } | { name: 'earnings' } | { name: 'profile' } | { name: 'apply' } | { name: 'account'; reference: string } | { name: 'send' } | { name: 'delivery'; reference: string } | { name: 'inbox' };
 
 function parse(full: string): Route {
   const path = full.split(/[?#]/)[0]!;
@@ -122,6 +123,7 @@ function parse(full: string): Route {
   if (path === '/app/trips') return { name: 'trips' };
   if (path === '/app/earnings') return { name: 'earnings' };
   if (path === '/app/profile') return { name: 'profile' };
+  if (path === '/app/inbox') return { name: 'inbox' };
   const d = /^\/app\/deliveries\/(DJ-\d{6,})$/.exec(path);
   if (d) return { name: 'delivery', reference: d[1]! };
   return { name: 'home' };
@@ -160,6 +162,9 @@ export function App() {
   const signOut = () => void Promise.all([logout(), nativeLocation()?.then((m) => m.stopTracking())]).then(() => (setMe(null), go('/app/')));
   const signIn = (next?: string) => go(next ? `/app/signin?next=${encodeURIComponent(next)}` : '/app/signin');
   const ready = !!me?.fullName;
+  const [unread, checkUnread] = useUnread(ready);
+  // Moving between screens is a good moment to look for new messages.
+  useEffect(() => checkUnread(), [route, checkUnread]);
   let body: ReactNode;
   if (me === undefined) body = <p className="muted">Loading…</p>;
   else if (me === null && route.name === 'signin')
@@ -180,12 +185,14 @@ export function App() {
   else if (route.name === 'trips') body = <TripsTab go={go} />;
   else if (route.name === 'earnings') body = <EarningsTab go={go} />;
   else if (route.name === 'profile') body = <ProfileTab me={me} onSignOut={signOut} />;
+  else if (route.name === 'inbox') body = <Inbox go={go} onRead={checkUnread} />;
   else body = <Home me={me} go={go} />;
 
   return (
     <main className={ready ? 'with-tabs' : undefined}>
       <header>
         <strong onClick={() => go('/app/')}>{brand.name}</strong>
+        {ready && <Bell unread={unread} onClick={() => go('/app/inbox')} />}
         {me === null && route.name !== 'signin' && (
           <button className="link" onClick={() => signIn()}>
             Sign in
@@ -217,7 +224,7 @@ function safeNext(next: string | null): string {
 // ---------------- tab bar ----------------
 
 type Tab = 'home' | 'trips' | 'earnings' | 'profile';
-const TAB_OF: Record<Route['name'], Tab> = { home: 'home', signin: 'home', apply: 'home', account: 'home', trips: 'trips', send: 'trips', delivery: 'trips', earnings: 'earnings', profile: 'profile' };
+const TAB_OF: Record<Route['name'], Tab> = { home: 'home', signin: 'home', apply: 'home', account: 'home', trips: 'trips', send: 'trips', delivery: 'trips', earnings: 'earnings', profile: 'profile', inbox: 'home' };
 const TABS: { tab: Tab; label: string; path: string; icon: ReactNode }[] = [
   { tab: 'home', label: 'Home', path: '/app/', icon: <path d="M4 11l8-6 8 6v8H4zM10 19v-5h4v5" /> },
   { tab: 'trips', label: 'Trips', path: '/app/trips', icon: <path d="M6 18a2.5 2.5 0 1 0 0-.01M18 18a2.5 2.5 0 1 0 0-.01M6 18l4-7h5l3 7M13 11l-2-4h-2" /> },

@@ -335,11 +335,11 @@ export class RiderOnboardingService {
 
     for (const days of REMINDER_DAYS) {
       const target = lagosDay(new Date(now.getTime() + days * DAY));
-      const { rows } = await this.pool.query<{ id: string; kind: string; phone: string; expires_on: string }>(
-        `SELECT d.id, d.kind, p.phone, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on
+      const { rows } = await this.pool.query<{ id: string; person_id: string; kind: string; phone: string; expires_on: string }>(
+        `SELECT d.id, d.person_id, d.kind, p.phone, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on
            FROM customer_document d JOIN rider r ON r.person_id = d.person_id JOIN person p ON p.id = d.person_id
           WHERE d.status = 'accepted' AND d.expires_on = $1::date AND d.kind IN ('drivers_licence', 'motorcycle_insurance', 'vehicle_licence')
-            AND r.status = 'active' AND p.phone IS NOT NULL
+            AND r.status = 'active'
             AND NOT EXISTS (SELECT 1 FROM document_expiry_reminder x WHERE x.document_id = d.id AND x.days_before = $2)`,
         [target, days],
       );
@@ -347,7 +347,8 @@ export class RiderOnboardingService {
         // Record first: a reminder is better missed than sent twice on a retry.
         const ins = await this.pool.query('INSERT INTO document_expiry_reminder (document_id, days_before, sent_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [d.id, days, now]);
         if (!ins.rowCount) continue;
-        await this.messaging.send('sms', d.phone, 'rider_document_expiring', { document: d.kind, expiresOn: d.expires_on, days: String(days) }).catch(() => undefined);
+        // In the rider's app (push and inbox), not SMS.
+        await this.messaging.send('push', d.person_id, 'push_rider_document_expiring', { document: d.kind, expiresOn: d.expires_on, days: String(days) }).catch(() => undefined);
         reminders++;
       }
     }
@@ -373,7 +374,7 @@ export class RiderOnboardingService {
       });
       if (done) {
         suspended++;
-        if (r.phone) await this.messaging.send('sms', r.phone, 'rider_suspended_documents', { reason: SUSPEND_NOTE[done] }).catch(() => undefined);
+        await this.messaging.send('push', r.person_id, 'push_rider_suspended', { reason: SUSPEND_NOTE[done] }).catch(() => undefined);
       }
     }
     return { reminders, suspended };
