@@ -61,8 +61,10 @@ interface CurrentJob {
   fragile: boolean | null;
   pickupPhoto: boolean;
   dropoffPhoto: boolean;
+  /** Who hands the parcel over: the sender, or the person they named. */
   senderName: string | null;
   senderPhone: string | null;
+  handOverBySomeoneElse?: boolean;
 }
 interface Earnings {
   balanceKobo: string;
@@ -312,7 +314,7 @@ function CurrentJobPanel({ job, onDone }: { job: CurrentJob; onDone: (text: stri
       />
       <div className="job-body">
       <div className="row">
-        <span className="small muted">{atPickup ? `Sender: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</span>
+        <span className="small muted">{atPickup ? `${job.handOverBySomeoneElse ? 'Hand-over' : 'Sender'}: ${job.senderName ?? 'Customer'}` : `Recipient: ${job.recipientName}`}</span>
         <span className="earn" aria-label={`You earn ${naira(job.earningKobo)} on this job`}>{naira(job.earningKobo)}</span>
       </div>
       {job.parcelSize && (

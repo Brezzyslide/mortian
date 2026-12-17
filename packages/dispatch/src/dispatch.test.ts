@@ -99,6 +99,70 @@ describe('pricing', () => {
   });
 });
 
+describe('who hands the parcel over, and proof for the sender', () => {
+  async function bookedWith(pickupContact: { name: string; phone: string } | null | undefined) {
+    const customer = await person('Shop Owner');
+    const q = await svc.quote(customer, MARARABA, KARU, COMPANY_PARCEL);
+    const job = await svc.book(customer, {
+      quoteId: q.quoteId,
+      paymentMethod: 'cash',
+      recipientName: 'Ada Recipient',
+      recipientPhone: '0803 555 0101',
+      pickupContact,
+      parcel: { ...PARCEL, prohibitedListVersion: q.prohibitedItems.version },
+    });
+    return { customer, job };
+  }
+
+  it('someone else can hand it over: they are texted the pickup code when a rider accepts, and the rider sees them', async () => {
+    const { customer, job } = await bookedWith({ name: '  Chidi Shop Staff ', phone: '0816 111 2233' });
+    const view = await svc.customerView(customer, job.reference);
+    expect(view.pickupContact).toEqual({ name: 'Chidi Shop Staff', phone: expect.stringMatching(/2233$/) });
+    expect(view.pickupContact!.phone).not.toContain('111'); // masked like the recipient's
+    const r = await activeRider('Handover Rider');
+    await svc.accept(r, job.reference);
+    const sms = messaging.sent.find((m) => m.templateId === 'dispatch_pickup_code' && m.vars['reference'] === job.reference);
+    expect(sms).toMatchObject({ to: '+2348161112233', vars: { name: 'Chidi Shop Staff', sender: 'Shop Owner', rider: 'Handover Rider', code: view.pickupCode } });
+    expect(await svc.currentJob(r)).toMatchObject({ senderName: 'Chidi Shop Staff', senderPhone: '+2348161112233', handOverBySomeoneElse: true });
+  });
+
+  it('with no one named, the sender hands it over: no pickup-code text, the rider sees the sender', async () => {
+    const { customer, job } = await bookedWith(null);
+    expect((await svc.customerView(customer, job.reference)).pickupContact).toBeNull();
+    const r = await activeRider('Plain Rider');
+    await svc.accept(r, job.reference);
+    expect(messaging.sent.some((m) => m.templateId === 'dispatch_pickup_code' && m.vars['reference'] === job.reference)).toBe(false);
+    expect(await svc.currentJob(r)).toMatchObject({ senderName: 'Shop Owner', handOverBySomeoneElse: false });
+  });
+
+  it('a contact needs a name and a Nigerian mobile number', async () => {
+    await expect(bookedWith({ name: 'C', phone: '08161112233' })).rejects.toMatchObject({ code: 'invalid_contact' });
+    await expect(bookedWith({ name: 'Chidi', phone: '+447700900000' })).rejects.toMatchObject({ code: 'invalid_contact' });
+  });
+
+  it('the sender sees both photos and that the drop-off was confirmed with the code, and gets a text; only they can open the photos', async () => {
+    const { customer, job } = await bookedWith(undefined);
+    const r = await activeRider('Proof Rider');
+    await svc.accept(r, job.reference);
+    expect((await svc.customerView(customer, job.reference)).proof).toEqual({ pickupPhoto: null, dropoffPhoto: null, pickedUpAt: null, confirmedWithCodeAt: null });
+    await photo(r, job.reference, 'pickup');
+    const codes = await svc.customerView(customer, job.reference);
+    await svc.pickup(r, job.reference, codes.pickupCode!, MARARABA);
+    await photo(r, job.reference, 'dropoff');
+    await svc.deliver(r, job.reference, codes.deliveryCode!, KARU);
+    const proof = (await svc.customerView(customer, job.reference)).proof;
+    expect(proof).toMatchObject({ pickupPhoto: { id: expect.any(String) }, dropoffPhoto: { id: expect.any(String) }, pickedUpAt: expect.any(Date), confirmedWithCodeAt: expect.any(Date) });
+    const f = await svc.customerJobPhotoFile(customer, job.reference, proof.dropoffPhoto!.id);
+    expect(f.contentType).toBe('image/jpeg');
+    await expect(svc.customerJobPhotoFile(await person('Nosy'), job.reference, proof.dropoffPhoto!.id)).rejects.toMatchObject({ code: 'not_found' });
+    const senderPhone = (await db.pool.query('SELECT phone FROM person WHERE id = $1', [customer])).rows[0].phone;
+    expect(messaging.sent.find((m) => m.templateId === 'dispatch_delivered' && m.vars['reference'] === job.reference)).toMatchObject({
+      to: senderPhone,
+      vars: { recipient: 'Ada Recipient', time: expect.stringMatching(/^\d{2}:\d{2}$/) },
+    });
+  });
+});
+
 describe('riders', () => {
   it('need every onboarding item approved to be activated, by someone else', async () => {
     const id = await person('New Rider');

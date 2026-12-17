@@ -526,7 +526,7 @@ describe('sending a parcel', () => {
     await user.type(screen.getByLabelText("Recipient's name"), 'Ada Okafor');
     await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
     await user.type(screen.getByLabelText(/What is it\?/), 'Documents');
-    expect(screen.getByRole('button', { name: 'Book for ₦1,500.00' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Check details' })).toBeDisabled();
     await user.click(screen.getByLabelText('Small: fits a backpack'));
     await user.selectOptions(screen.getByLabelText('What type of item?'), 'documents');
     // Above the ₦50,000 limit the sender is told and must accept the risk.
@@ -534,8 +534,14 @@ describe('sending a parcel', () => {
     expect(screen.getByText(/Anything above that travels at your own risk/)).toBeInTheDocument();
     expect(screen.getByText('Weapons and ammunition')).toBeInTheDocument();
     await user.click(screen.getByLabelText(/Nothing on this list is inside/));
-    expect(screen.getByRole('button', { name: 'Book for ₦1,500.00' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Check details' })).toBeDisabled();
     await user.click(screen.getByLabelText('I understand and want to send it'));
+    await user.click(screen.getByRole('button', { name: 'Check details' }));
+    // The details are read back before anything is booked, so a mistyped number is caught.
+    expect(screen.getByText('Check before you book')).toBeInTheDocument();
+    expect(screen.getByText('Ada Okafor, 0803 555 0101')).toBeInTheDocument();
+    expect(screen.getByText('You')).toBeInTheDocument(); // the sender hands it over
+    expect(calls.some((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
     expect(calls.find((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')!.body).toEqual({
       quoteId: 'q-1',
@@ -549,6 +555,75 @@ describe('sending a parcel', () => {
     expect(window.location.pathname).toBe('/app/deliveries/DJ-000012');
     expect(screen.getByText('482913')).toBeInTheDocument();
     expect(screen.getByText('730255')).toBeInTheDocument();
+  });
+
+  it('someone else can hand the parcel over: their name and number are booked and read back', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    geolocate({ lat: 9.0331, lng: 7.5835 }, { lat: 9.0169, lng: 7.5671 });
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch/quotes') return { status: 201, body: { quoteId: 'q-9', fareKobo: '150000', distanceMeters: 4200, expiresAt: new Date(Date.now() + 600_000).toISOString(), isPlaceholderPricing: false, ...QUOTE_EXTRA } };
+      if (path === '/me/dispatch/jobs' && init.method === 'POST') return { status: 201, body: { ...JOB, payUrl: null } };
+      if (path === '/me/dispatch/jobs/DJ-000012') return { status: 200, body: { ...JOB, pickupContact: { name: 'Chidi', phone: '+234 816 *** 2233' } } };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/send');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Use my location' }));
+    await user.type(screen.getByLabelText(/Address the rider will see/), 'Mararaba market');
+    await user.click(screen.getByRole('button', { name: 'Next: drop-off' }));
+    await user.click(await screen.findByRole('button', { name: 'Use my location' }));
+    await user.type(screen.getByLabelText(/Address the rider will see/), 'Karu plot 12');
+    await user.click(screen.getByRole('button', { name: 'See the price' }));
+    await user.type(await screen.findByLabelText("Recipient's name"), 'Ada Okafor');
+    await user.type(screen.getByLabelText("Recipient's phone"), '0803 555 0101');
+    await user.click(screen.getByLabelText('Someone else'));
+    await user.click(screen.getByLabelText('Small: fits a backpack'));
+    await user.selectOptions(screen.getByLabelText('What type of item?'), 'documents');
+    await user.type(screen.getByLabelText('What is it worth? (₦)'), '5000');
+    await user.click(screen.getByLabelText(/Nothing on this list is inside/));
+    expect(screen.getByRole('button', { name: 'Check details' })).toBeDisabled(); // their name and number are needed
+    await user.type(screen.getByLabelText('Their name'), 'Chidi');
+    await user.type(screen.getByLabelText('Their phone'), '0816 111 2233');
+    await user.click(screen.getByRole('button', { name: 'Check details' }));
+    expect(screen.getByText('Chidi, 0816 111 2233')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
+    expect(calls.find((c) => c.path === '/me/dispatch/jobs' && c.method === 'POST')!.body).toMatchObject({ pickupContact: { name: 'Chidi', phone: '0816 111 2233' } });
+    expect(await screen.findByText(/Chidi gives it to the rider/)).toBeInTheDocument();
+  });
+
+  it('a delivered parcel shows the proof: confirmed with the recipient\'s code, and both photos', async () => {
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    handler = (path) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/dispatch/jobs/DJ-000012')
+        return {
+          status: 200,
+          body: {
+            ...JOB,
+            status: 'delivered',
+            pickupCode: null,
+            deliveryCode: null,
+            deliveredAt: '2026-12-18T13:32:00Z',
+            proof: {
+              pickupPhoto: { id: '11111111-1111-4111-8111-111111111111', capturedAt: '2026-12-18T13:05:00Z' },
+              dropoffPhoto: { id: '22222222-2222-4222-8222-222222222222', capturedAt: '2026-12-18T13:31:00Z' },
+              pickedUpAt: '2026-12-18T13:06:00Z',
+              confirmedWithCodeAt: '2026-12-18T13:32:00Z',
+            },
+          },
+        };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/deliveries/DJ-000012');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Proof of delivery' })).toBeInTheDocument();
+    expect(screen.getByText(/confirmed with the code we texted to Ada Okafor/)).toBeInTheDocument();
+    expect(screen.getByText(/^At pickup,/)).toBeInTheDocument();
+    expect(screen.getByText(/^At drop-off,/)).toBeInTheDocument();
+    // Each photo is fetched with the session, from the sender's own delivery.
+    await waitFor(() => expect(calls.some((c) => c.path === '/me/dispatch/jobs/DJ-000012/photos/22222222-2222-4222-8222-222222222222')).toBe(true));
   });
 
   it('an old price is refreshed instead of booked', async () => {
@@ -576,6 +651,7 @@ describe('sending a parcel', () => {
     await user.selectOptions(screen.getByLabelText('What type of item?'), 'documents');
     await user.type(screen.getByLabelText('What is it worth? (₦)'), '5000');
     await user.click(screen.getByLabelText(/Nothing on this list is inside/));
+    await user.click(screen.getByRole('button', { name: 'Check details' }));
     await user.click(screen.getByRole('button', { name: 'Book for ₦1,500.00' }));
     expect(await screen.findByRole('status')).toHaveTextContent('more than 10 minutes old');
     expect(screen.getByRole('button', { name: 'Book for ₦1,600.00' })).toBeInTheDocument();

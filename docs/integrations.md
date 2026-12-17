@@ -50,6 +50,8 @@ Every message the platform sends, by template id. Register these with the SMS pr
 | `guarantor_arrears_cured` | guarantor who signed | `name`, `borrower`, `reference` | {name}, {borrower}'s account {reference} is up to date again. No action is needed. |
 | `payout_account_changed` | rider | `bank`, `last4`, `hours` | Your payout account was changed to {bank} ******{last4}. Payouts resume in {hours} hours. If this was not you, call us now. |
 | `dispatch_delivery_code` | delivery recipient | `reference`, `code` | A parcel is on its way to you ({reference}). Give the rider code {code} only when you have received it. |
+| `dispatch_pickup_code` | the person the sender named to hand the parcel over, when a rider accepts | `name`, `sender`, `rider`, `reference`, `code` | {name}, {rider} is coming to collect a parcel from you for {sender} ({reference}). Give the rider code {code} when you hand it over. |
+| `dispatch_delivered` | sender (not company deliveries) | `reference`, `recipient`, `time` | {reference} was delivered to {recipient} at {time}, confirmed with their code. The rider's photos are in the app. |
 | `rider_commission_link` | rider | `amount`, `url`, `reference` | Pay {amount} commission you owe from cash deliveries ({reference}): {url} |
 
 Staff setup links are shown in the console for the admin to pass on; they are not sent by SMS.
