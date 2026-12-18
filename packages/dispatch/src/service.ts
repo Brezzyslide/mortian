@@ -713,7 +713,8 @@ export class DispatchService {
       throw e;
     }
     await this.pool.query('UPDATE rider_settlement SET payment_reference = $2 WHERE id = $1', [st.id, charge.reference]);
-    await this.messaging.send('sms', phone, 'rider_commission_link', { amount: formatNaira(kobo(amount)), url: charge.payUrl, reference: st.reference });
+    // In the rider's app (push and inbox), not SMS.
+    await this.messaging.send('push', personId, 'push_commission_link', { amount: formatNaira(kobo(amount)), url: charge.payUrl, reference: st.reference });
     await recordAudit(this.pool, { actorId: staffId, actorKind: 'person', action: 'dispatch.settlement_link_sent', subjectType: 'rider_settlement', subjectId: st.reference, details: { amountKobo: amount.toString() } });
     return { reference: st.reference, amountKobo: amount, payUrl: charge.payUrl };
   }
@@ -1328,13 +1329,9 @@ export class DispatchService {
         collectCashKobo: locked.payment_method === 'cash' ? fare.toString() : '0',
         flaggedFarFromDropoff: offBy > DROPOFF_FLAG_METERS,
       };
-    }).then(async (r) => {
-      this.push(job.customer_id, 'push_job_delivered', { reference });
-      // The sender hears it was delivered and how it was confirmed; the photos are in the app.
-      const sender = (await this.pool.query<{ phone: string | null }>('SELECT phone FROM person WHERE id = $1', [job.customer_id])).rows[0]?.phone;
-      if (sender && job.payment_method !== 'company') {
-        await this.messaging.send('sms', sender, 'dispatch_delivered', { reference, recipient: job.recipient_name, time: lagosTime(this.clock()) }).catch(() => undefined);
-      }
+    }).then((r) => {
+      // In the app (push and inbox), not SMS: the sender has the app; the photos are there too.
+      this.push(job.customer_id, 'push_job_delivered', { reference, recipient: job.recipient_name, time: lagosTime(this.clock()) });
       return r;
     });
   }

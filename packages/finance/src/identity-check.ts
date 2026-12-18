@@ -226,7 +226,8 @@ export class IdentityCheckService {
           return true;
         });
         if (!sent) continue;
-        await this.messaging.send('sms', d.phone, 'id_expiring', { document: d.kind, expiresOn: d.expires_on, days: String(days) }).catch(() => undefined);
+        // In the app (push and inbox), not SMS: a reminder to the customer, not a notice.
+        await this.messaging.send('push', d.person_id, 'push_id_expiring', { document: d.kind, expiresOn: d.expires_on, days: String(days) }).catch(() => undefined);
         reminders++;
       }
     }

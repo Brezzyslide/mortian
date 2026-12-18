@@ -205,8 +205,8 @@ describe('the ID check in lending', () => {
   it('reminds customers 30, 7 and 1 days before their ID expires, once each', async () => {
     const a = await application('Bola Ade');
     await fullSet(a.pid, 'Bola Ade', '2027-02-10');
-    const phone = (await db.pool.query('SELECT phone FROM person WHERE id = $1', [a.pid])).rows[0].phone;
-    const sent = () => messaging.sent.filter((m) => m.to === phone && m.templateId === 'id_expiring').map((m) => m.vars['days']);
+    // In the app (push and inbox), not SMS.
+    const sent = () => messaging.sent.filter((m) => m.channel === 'push' && m.to === a.pid && m.templateId === 'push_id_expiring').map((m) => m.vars['days']);
     try {
       for (const day of ['2027-01-11', '2027-01-11', '2027-02-03', '2027-02-09']) {
         now = new Date(`${day}T08:00:00Z`);

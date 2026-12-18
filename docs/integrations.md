@@ -22,6 +22,16 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 
 Update this file in the same commit as any adapter change.
 
+## Which channel
+
+To save on SMS, **messages to our own customers and riders go in the app**: a push notification when the device allows it, and always a copy in the person's **inbox** (the bell in the app header; table `notification`, migration 0033). Push is best effort (phones block it, web push does not reach the installed apps), so the inbox is what makes in-app messages dependable.
+
+**SMS stays** where the app cannot reach the person or the message must not depend on the app:
+- **Third parties without the app:** parcel recipients (`dispatch_delivery_code`), the person handing a parcel over (`dispatch_pickup_code`), guarantors (signing and arrears).
+- **Sign-in and signing codes:** `auth_otp_login` (the person is not signed in yet), `contract_sign_link`, `contract_sign_otp`.
+- **Compliance notices:** arrears, repossession review and cured notices to borrowers.
+- **Security:** `payout_account_changed` (if someone took over the account, they hold the app too).
+
 ## Push templates
 
 Wording lives in `apps/api/src/notifications/push.ts`. `to` is the person id; every push opens a page in the customer app.
@@ -31,8 +41,12 @@ Wording lives in `apps/api/src/notifications/push.ts`. `to` is the person id; ev
 | `push_job_nearby` | online riders within the search radius (not the sender; cash jobs not to riders over the cash-debt limit) | `earning`, `pickup`, `reference` | New job near you · Earn {earning} · from {pickup} |
 | `push_job_accepted` | sender | `reference`, `rider` | A rider is coming · {rider} accepted {reference}. |
 | `push_job_picked_up` | sender | `reference` | Picked up · {reference} is on its way. |
-| `push_job_delivered` | sender | `reference` | Delivered · {reference} has been delivered. |
+| `push_job_delivered` | sender (replaces an SMS) | `reference`, `recipient`, `time` | Delivered · {reference} was delivered to {recipient} at {time}, confirmed with their code. See the photos. |
 | `push_payment_received` | account holder, when a payment posts with no problem | `amount`, `reference` | Payment received · {amount} for {reference}. Thank you. |
+| `push_commission_link` | rider, when staff send a payment link (was SMS) | `amount`, `url`, `reference` | Commission to pay · You owe {amount} commission from cash deliveries. Tap to pay. (opens the checkout page) |
+| `push_id_expiring` | customer, 30/7/1 days before their ID expires (was SMS) | `document`, `expiresOn`, `days` | Your ID expires soon · Your {document} expires on {expiresOn} (in {days} days). Upload the new one to keep applying. |
+| `push_rider_document_expiring` | rider, 30/7/1 days before a riding document expires (was SMS) | `document`, `expiresOn`, `days` | Document expiring · Your {document} expires on {expiresOn} (in {days} days). Upload the renewed one so you can keep riding. |
+| `push_rider_suspended` | rider, when auto-suspended for a missing or expired document (was SMS) | `reason` | You can't take jobs right now · {reason} |
 
 ## SMS templates
 
@@ -51,8 +65,6 @@ Every message the platform sends, by template id. Register these with the SMS pr
 | `payout_account_changed` | rider | `bank`, `last4`, `hours` | Your payout account was changed to {bank} ******{last4}. Payouts resume in {hours} hours. If this was not you, call us now. |
 | `dispatch_delivery_code` | delivery recipient | `reference`, `code` | A parcel is on its way to you ({reference}). Give the rider code {code} only when you have received it. |
 | `dispatch_pickup_code` | the person the sender named to hand the parcel over, when a rider accepts | `name`, `sender`, `rider`, `reference`, `code` | {name}, {rider} is coming to collect a parcel from you for {sender} ({reference}). Give the rider code {code} when you hand it over. |
-| `dispatch_delivered` | sender (not company deliveries) | `reference`, `recipient`, `time` | {reference} was delivered to {recipient} at {time}, confirmed with their code. The rider's photos are in the app. |
-| `rider_commission_link` | rider | `amount`, `url`, `reference` | Pay {amount} commission you owe from cash deliveries ({reference}): {url} |
 
 Staff setup links are shown in the console for the admin to pass on; they are not sent by SMS.
 

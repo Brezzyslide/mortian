@@ -183,22 +183,21 @@ describe('the onboarding service', () => {
       await svc.decideRider(id, staff, 'active', 'checked');
       return id;
     }
-    const sms = (to: string, t: string) => messaging.sent.filter((m) => m.to === to && m.templateId === t);
-    const phoneOf = async (id: string) => (await db.pool.query('SELECT phone FROM person WHERE id = $1', [id])).rows[0].phone as string;
+    // Reminders and the suspension notice go in the rider's app (push and inbox), not SMS.
+    const inApp = (to: string, t: string) => messaging.sent.filter((m) => m.channel === 'push' && m.to === to && m.templateId === t);
 
     it('reminds 30, 7 and 1 days before a licence expires, once each, then suspends the day after', async () => {
       const id = await activeRider('financed', '2027-01-15');
-      const phone = await phoneOf(id);
       now = new Date('2026-12-16T09:00:00Z'); // 30 days before
       await svc.onboarding.runDaily();
       await svc.onboarding.runDaily(); // a retried run sends nothing new
-      expect(sms(phone, 'rider_document_expiring')).toHaveLength(1);
-      expect(sms(phone, 'rider_document_expiring')[0].vars).toMatchObject({ days: '30', expiresOn: '2027-01-15' });
+      expect(inApp(id, 'push_rider_document_expiring')).toHaveLength(1);
+      expect(inApp(id, 'push_rider_document_expiring')[0].vars).toMatchObject({ days: '30', expiresOn: '2027-01-15' });
       now = new Date('2027-01-08T09:00:00Z');
       await svc.onboarding.runDaily();
       now = new Date('2027-01-14T09:00:00Z');
       await svc.onboarding.runDaily();
-      expect(sms(phone, 'rider_document_expiring').map((m) => m.vars.days)).toEqual(['30', '7', '1']);
+      expect(inApp(id, 'push_rider_document_expiring').map((m) => m.vars.days)).toEqual(['30', '7', '1']);
       now = new Date('2027-01-15T22:00:00Z'); // still the 15th... in UTC; in Lagos it is already the 15th 23:00
       expect((await svc.onboarding.runDaily()).suspended).toBe(0);
       now = new Date('2027-01-16T09:00:00Z');
@@ -207,7 +206,7 @@ describe('the onboarding service', () => {
       const rider = await svc.rider(id);
       expect(rider).toMatchObject({ status: 'suspended', online: false });
       expect(rider.statusNote).toMatch(/licence/);
-      expect(sms(phone, 'rider_suspended_documents')).toHaveLength(1);
+      expect(inApp(id, 'push_rider_suspended')).toHaveLength(1);
     });
 
     it('an expired roadworthiness certificate never suspends anyone', async () => {
@@ -220,7 +219,7 @@ describe('the onboarding service', () => {
       now = new Date('2026-12-10T09:00:00Z');
       await svc.onboarding.runDaily();
       expect((await svc.rider(id)).status).toBe('active');
-      expect(sms(await phoneOf(id), 'rider_document_expiring')).toHaveLength(0);
+      expect(inApp(id, 'push_rider_document_expiring')).toHaveLength(0);
     });
 
     it('a renewed licence restores an automatic suspension once accepted; a staff suspension stays', async () => {

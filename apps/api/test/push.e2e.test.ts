@@ -103,9 +103,41 @@ describe('sending pushes', () => {
   });
 
   it('every template the services use has wording', () => {
-    for (const t of ['push_job_nearby', 'push_job_accepted', 'push_job_picked_up', 'push_job_delivered', 'push_payment_received']) {
+    for (const t of ['push_job_nearby', 'push_job_accepted', 'push_job_picked_up', 'push_job_delivered', 'push_payment_received', 'push_id_expiring', 'push_rider_document_expiring', 'push_rider_suspended']) {
       expect(renderPush(t, { reference: 'X', rider: 'R', earning: '₦1', pickup: 'P', amount: '₦1' })).toMatchObject({ title: expect.any(String), body: expect.any(String), url: expect.stringMatching(/^\/app\//) });
     }
     expect(renderPush('unknown', {})).toBeNull();
+    // The commission link opens the provider's checkout page; anything not https falls back into the app.
+    expect(renderPush('push_commission_link', { amount: '₦5,000.00', url: 'https://checkout.example/pay/1' })?.url).toBe('https://checkout.example/pay/1');
+    expect(renderPush('push_commission_link', { amount: '₦5,000.00', url: 'javascript:alert(1)' })?.url).toBe('/app/earnings');
+    expect(renderPush('push_job_delivered', { reference: 'DJ-1', recipient: 'Ada', time: '14:32' })?.body).toBe('DJ-1 was delivered to Ada at 14:32, confirmed with their code. See the photos.');
+  });
+});
+
+describe('the in-app inbox', () => {
+  it('keeps every in-app message for its person, even with no device to push to; each person reads only their own', async () => {
+    const ada = (await db.pool.query(`SELECT id FROM person WHERE phone = '+2348061110001'`)).rows[0].id;
+    const bayo = (await db.pool.query(`SELECT id FROM person WHERE phone = '+2348061110002'`)).rows[0].id;
+    await db.pool.query('DELETE FROM notification'); // the earlier test's push went to Ada's inbox too
+    const push = new PushMessaging(new SandboxMessaging(), db.pool, null); // no push configured at all
+    await push.send('push', ada, 'push_job_delivered', { reference: 'DJ-000009', recipient: 'Ada Okafor', time: '14:32' });
+    await push.send('push', ada, 'push_rider_suspended', { reason: 'Your licence has expired.' });
+    await push.send('push', bayo, 'push_payment_received', { amount: '₦1,000.00', reference: 'FA-000002' });
+    await push.send('sms', '+2348061110001', 'auth_otp_login', { code: '123456' }); // SMS is not kept in the inbox
+
+    const mine = (await http.get('/v1/me/notifications').set(bearer('ada')).expect(200)).body;
+    expect(mine.unread).toBe(2);
+    expect(mine.items.map((n: { title: string }) => n.title)).toEqual(["You can't take jobs right now", 'Delivered']);
+    expect(mine.items[1]).toMatchObject({ url: '/app/deliveries/DJ-000009', readAt: null, body: expect.stringContaining('confirmed with their code') });
+
+    // Bayo cannot mark Ada's messages read.
+    await http.post('/v1/me/notifications/read').set(bearer('bayo')).send({ ids: [mine.items[0].id] }).expect(204);
+    expect((await http.get('/v1/me/notifications').set(bearer('ada')).expect(200)).body.unread).toBe(2);
+    await http.post('/v1/me/notifications/read').set(bearer('ada')).send({ ids: [mine.items[1].id] }).expect(204);
+    expect((await http.get('/v1/me/notifications').set(bearer('ada')).expect(200)).body.unread).toBe(1);
+    await http.post('/v1/me/notifications/read').set(bearer('ada')).send({}).expect(204);
+    expect((await http.get('/v1/me/notifications').set(bearer('ada')).expect(200)).body.unread).toBe(0);
+    expect((await http.get('/v1/me/notifications').set(bearer('bayo')).expect(200)).body.unread).toBe(1);
+    await http.get('/v1/me/notifications').expect(401);
   });
 });

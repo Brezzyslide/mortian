@@ -155,9 +155,12 @@ describe('who hands the parcel over, and proof for the sender', () => {
     const f = await svc.customerJobPhotoFile(customer, job.reference, proof.dropoffPhoto!.id);
     expect(f.contentType).toBe('image/jpeg');
     await expect(svc.customerJobPhotoFile(await person('Nosy'), job.reference, proof.dropoffPhoto!.id)).rejects.toMatchObject({ code: 'not_found' });
-    const senderPhone = (await db.pool.query('SELECT phone FROM person WHERE id = $1', [customer])).rows[0].phone;
-    expect(messaging.sent.find((m) => m.templateId === 'dispatch_delivered' && m.vars['reference'] === job.reference)).toMatchObject({
-      to: senderPhone,
+    // The sender hears in the app (push and inbox), not by SMS.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(messaging.sent.some((m) => m.templateId === 'dispatch_delivered')).toBe(false);
+    expect(messaging.sent.find((m) => m.templateId === 'push_job_delivered' && m.vars['reference'] === job.reference)).toMatchObject({
+      channel: 'push',
+      to: customer,
       vars: { recipient: 'Ada Recipient', time: expect.stringMatching(/^\d{2}:\d{2}$/) },
     });
   });
@@ -404,8 +407,9 @@ describe('recovering commission owed from cash jobs', () => {
     expect((await svc.availableJobs(rider)).cashBlocked).toBe(true);
     const link = await svc.sendSettlementLink(rider, staff);
     expect(link.amountKobo).toBe(600_000n);
-    const sms = messaging.sent.find((m) => m.templateId === 'rider_commission_link' && m.vars['reference'] === link.reference)!;
-    expect(sms.vars).toMatchObject({ amount: '₦6,000.00', url: link.payUrl });
+    // In the rider's app (push and inbox), not SMS.
+    const sms = messaging.sent.find((m) => m.templateId === 'push_commission_link' && m.vars['reference'] === link.reference)!;
+    expect(sms).toMatchObject({ channel: 'push', to: rider, vars: { amount: '₦6,000.00', url: link.payUrl } });
     expect((await svc.riderDebt(rider)).owedKobo).toBe(600_000n); // not before payment
     await expect(svc.sendSettlementLink(rider, staff)).rejects.toMatchObject({ code: 'link_open' });
 

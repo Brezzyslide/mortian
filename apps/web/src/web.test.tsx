@@ -1312,3 +1312,39 @@ describe('notifications', () => {
     expect(requestPermission).not.toHaveBeenCalled();
   });
 });
+
+describe('messages in the app', () => {
+  it('the bell shows how many are unread; opening one marks it read and goes to what it is about', async () => {
+    const user = userEvent.setup();
+    setSession({ accessToken: 'a1', refreshToken: 'r'.repeat(40) });
+    let read: string[] = [];
+    const items = () => [
+      { id: '11111111-1111-4111-8111-111111111111', templateId: 'push_job_delivered', title: 'Delivered', body: 'DJ-000012 was delivered to Ada Okafor at 14:32, confirmed with their code. See the photos.', url: '/app/deliveries/DJ-000012', createdAt: '2026-12-18T13:32:00Z', readAt: read.includes('11111111-1111-4111-8111-111111111111') ? '2026-12-18T13:40:00Z' : null },
+      { id: '22222222-2222-4222-8222-222222222222', templateId: 'push_payment_received', title: 'Payment received', body: '₦1,000.00 for FA-000007. Thank you.', url: '/app/accounts/FA-000007', createdAt: '2026-12-17T09:00:00Z', readAt: '2026-12-17T10:00:00Z' },
+    ];
+    handler = (path, init) => {
+      if (path === '/me') return { status: 200, body: ME };
+      if (path === '/me/notifications') return { status: 200, body: { items: items(), unread: items().filter((i) => !i.readAt).length } };
+      if (path === '/me/notifications/read' && init.method === 'POST') {
+        read = [...read, ...((JSON.parse(String(init.body)) as { ids?: string[] }).ids ?? [])];
+        return { status: 204 };
+      }
+      if (path === '/me/dispatch/jobs/DJ-000012')
+        return {
+          status: 200,
+          body: { reference: 'DJ-000012', status: 'delivered', paymentMethod: 'cash', fareKobo: '150000', pickupAddress: 'Mararaba', dropoffAddress: 'Karu', distanceMeters: 4200, recipient: { name: 'Ada Okafor', phone: '+234 803 *** 0101' }, rider: null, pickupCode: null, deliveryCode: null, createdAt: '2026-12-18T12:00:00Z', deliveredAt: '2026-12-18T13:32:00Z', cancelReason: null, payUrl: null, refund: null },
+        };
+      return undefined;
+    };
+    window.history.pushState({}, '', '/app/');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Messages, 1 unread' }));
+    expect(window.location.pathname).toBe('/app/inbox');
+    expect(await screen.findByText(/confirmed with their code/)).toBeInTheDocument();
+    expect(screen.getByText('Unread')).toBeInTheDocument(); // said in words, not only by the colour bar
+    await user.click(screen.getByRole('button', { name: /Delivered/ }));
+    expect(read).toEqual(['11111111-1111-4111-8111-111111111111']);
+    expect(window.location.pathname).toBe('/app/deliveries/DJ-000012');
+    expect(await screen.findByRole('button', { name: 'Messages' })).toBeInTheDocument(); // nothing unread now
+  });
+});
