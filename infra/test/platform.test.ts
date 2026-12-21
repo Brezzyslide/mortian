@@ -370,9 +370,11 @@ describe('push to the phone apps', () => {
     return new Set(defs.flatMap((d) => d.Properties.ContainerDefinitions.flatMap((c) => (c.Secrets ?? []).map((x) => x.Name))));
   };
   it('the Firebase key reaches the API only once the stage switches push on (after the real key is saved)', () => {
-    expect(STAGES.staging.fcmPush).toBe(false);
-    expect(secretNames(build(STAGES.staging).app).has('FCM_SERVICE_ACCOUNT')).toBe(false);
-    expect(secretNames(build({ ...STAGES.staging, fcmPush: true }).app).has('FCM_SERVICE_ACCOUNT')).toBe(true);
+    // Staging: on (its key is saved). Production: off until its own key is.
+    expect(STAGES.staging.fcmPush).toBe(true);
+    expect(STAGES.prod.fcmPush).toBe(false);
+    expect(secretNames(build(STAGES.staging).app).has('FCM_SERVICE_ACCOUNT')).toBe(true);
+    expect(secretNames(build({ ...STAGES.staging, fcmPush: false }).app).has('FCM_SERVICE_ACCOUNT')).toBe(false);
   });
 });
 
