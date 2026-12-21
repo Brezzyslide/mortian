@@ -1,3 +1,4 @@
+import { FcmSender, parseServiceAccount } from './notifications/fcm.js';
 import { TestClock } from './test-clock.js';
 import { join } from 'node:path';
 import { Global, Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
@@ -120,13 +121,15 @@ export class InfraModule implements OnApplicationShutdown {
     const pool = overrides.pool ?? createPool(config);
     const clock = overrides.clock ?? new TestClock(config.TEST_CLOCK_FILE ?? null);
     const now = () => clock.now();
-    // Push goes out over Web Push when VAPID keys are configured; it is always recorded by the inner provider.
+    // Push goes out over Web Push when VAPID keys are configured, and to the phone apps through Firebase when
+    // its service-account key is; it is always recorded by the inner provider and kept in the person's inbox.
     const messaging =
       overrides.messaging ??
       new PushMessaging(
         createMessaging(config),
         pool,
         config.VAPID_PUBLIC_KEY && config.VAPID_PRIVATE_KEY ? vapidSender(config.VAPID_PUBLIC_KEY, config.VAPID_PRIVATE_KEY, config.VAPID_SUBJECT) : null,
+        config.FCM_SERVICE_ACCOUNT ? new FcmSender(parseServiceAccount(config.FCM_SERVICE_ACCOUNT)) : null,
       );
     const collections = overrides.collections ?? createCollections(config, now);
     const bvn = new BvnService(pool, config.AUTH_FIELD_KEY, now);

@@ -18,7 +18,7 @@ Status values: **live** (real provider, production credentials), **sandbox-real*
 | ExternalSigning | DocuSign and similar | — | optional |
 | DocumentStore | AWS S3 (contracts bucket, Object Lock) | `S3DocumentStore` (write-once, SHA-256 checked); `MemoryDocumentStore` for tests; `FolderDocumentStore` (write-once files under `LOCAL_DOCUMENTS_DIR`, refused outside development) for the local run | live (AWS) / simulated |
 | BusinessRegistry | CAC verification | — | not started (Phase 4) |
-| AppPush (phone apps) | Firebase Cloud Messaging (Android), APNs (iOS) | — (see `docs/mobile.md`) | not started: needs a Firebase project and an APNs key |
+| AppPush (phone apps) | Firebase Cloud Messaging HTTP v1 (Android); APNs (iOS, not started) | `FcmSender` in the API (`apps/api/src/notifications/fcm.ts`, written from Google's published HTTP v1 and service-account docs): signs in with the service-account key, sends to each registered Android device, forgets tokens Firebase reports `UNREGISTERED`. Devices register through `POST /v1/me/push/devices` | Android: live when `FCM_SERVICE_ACCOUNT` is set (stage `fcmPush`) / recorded and inboxed only. iOS: not started (the plugin gives APNs tokens; needs the Apple developer account) |
 
 Update this file in the same commit as any adapter change.
 

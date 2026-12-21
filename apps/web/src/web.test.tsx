@@ -6,6 +6,8 @@ import { setSession } from './api';
 
 const tracking = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
 vi.mock('./native-location', () => ({ startTracking: tracking.start, stopTracking: tracking.stop }));
+const push = vi.hoisted(() => ({ start: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) }));
+vi.mock('./native-push', () => ({ startPush: push.start, stopPush: push.stop }));
 
 type Reply = { status: number; body?: unknown };
 let handler: (path: string, init: RequestInit) => Reply | undefined;
@@ -899,6 +901,8 @@ describe('tabs and the rider app', () => {
       window.history.pushState({}, '', '/app/trips');
       render(<App />);
       await waitFor(() => expect(tracking.start).toHaveBeenCalledTimes(1));
+      // Signed in inside the phone app: this device is registered for notifications.
+      expect(push.start).toHaveBeenCalled();
       expect(await screen.findByText(/Location is off for this app, so jobs cannot find you/)).toBeInTheDocument();
       await user.click(screen.getByRole('switch', { name: 'Online' }));
       await waitFor(() => expect(tracking.stop).toHaveBeenCalled());

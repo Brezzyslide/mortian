@@ -11,6 +11,15 @@ export function isNativeApp(): boolean {
   return typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform();
 }
 
+type Push = typeof import('./native-push');
+let push: Promise<Push> | null = null;
+/** The native push module, loaded only inside the app. */
+export function nativePush(): Promise<Push> | null {
+  if (!isNativeApp()) return null;
+  push ??= import('./native-push');
+  return push;
+}
+
 type Tracking = typeof import('./native-location');
 let tracking: Promise<Tracking> | null = null;
 /** The native location module, loaded only inside the app so the web bundle stays small. */

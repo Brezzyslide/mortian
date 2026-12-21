@@ -65,6 +65,26 @@ export class PushController {
     }
   }
 
+  /** A phone-app device (Android or iOS) for push through Firebase. A token signed in by someone else moves to this person. */
+  @Post('me/push/devices')
+  @HttpCode(204)
+  async addDevice(@Body() body: unknown, @Auth() auth: AccessClaims) {
+    const d = parseBody(z.object({ platform: z.enum(['android', 'ios']), token: z.string().min(20).max(4096) }), body);
+    await this.pool.query(
+      `INSERT INTO push_device (person_id, platform, token) VALUES ($1, $2, $3)
+       ON CONFLICT (token) DO UPDATE SET person_id = EXCLUDED.person_id, platform = EXCLUDED.platform, last_seen_at = now(), failures = 0`,
+      [auth.sub, d.platform, d.token],
+    );
+  }
+
+  /** Signing out on a phone: that device stops getting this person's notifications. */
+  @Delete('me/push/devices')
+  @HttpCode(204)
+  async removeDevice(@Body() body: unknown, @Auth() auth: AccessClaims) {
+    const { token } = parseBody(z.object({ token: z.string().min(20).max(4096) }), body);
+    await this.pool.query('DELETE FROM push_device WHERE person_id = $1 AND token = $2', [auth.sub, token]);
+  }
+
   @Delete('me/push/subscriptions')
   @HttpCode(204)
   async unsubscribe(@Body() body: unknown, @Auth() auth: AccessClaims) {

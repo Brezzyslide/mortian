@@ -12,3 +12,7 @@ coverage/
 .DS_Store
 .local-data/
 *.tsbuildinfo
+
+# Firebase config files: kept out of the repo (CI writes them from secrets; docs/mobile.md)
+google-services.json
+GoogleService-Info.plist

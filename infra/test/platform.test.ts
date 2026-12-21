@@ -102,7 +102,7 @@ describe('database', () => {
 
   it('every application secret is generated, none is written into the template', () => {
     const s = prod.data.findResources('AWS::SecretsManager::Secret');
-    expect(Object.keys(s).length).toBe(7); // 6 app secrets (the two Paystack ones are placeholders until pasted in) + the RDS credentials
+    expect(Object.keys(s).length).toBe(8); // 7 app secrets (the two Paystack ones and Firebase's are placeholders until pasted in) + the RDS credentials
     for (const r of Object.values(s)) {
       const props = (r as { Properties: Record<string, unknown> }).Properties;
       expect(props['GenerateSecretString']).toBeDefined();
@@ -363,3 +363,16 @@ describe('Paystack on staging', () => {
     expect(() => build(STAGES.staging, undefined, null, false)).not.toThrow();
   });
 });
+
+describe('push to the phone apps', () => {
+  const secretNames = (t: Template) => {
+    const defs = Object.values(t.findResources('AWS::ECS::TaskDefinition')) as { Properties: { ContainerDefinitions: { Secrets?: { Name: string }[] }[] } }[];
+    return new Set(defs.flatMap((d) => d.Properties.ContainerDefinitions.flatMap((c) => (c.Secrets ?? []).map((x) => x.Name))));
+  };
+  it('the Firebase key reaches the API only once the stage switches push on (after the real key is saved)', () => {
+    expect(STAGES.staging.fcmPush).toBe(false);
+    expect(secretNames(build(STAGES.staging).app).has('FCM_SERVICE_ACCOUNT')).toBe(false);
+    expect(secretNames(build({ ...STAGES.staging, fcmPush: true }).app).has('FCM_SERVICE_ACCOUNT')).toBe(true);
+  });
+});
+

@@ -42,6 +42,18 @@ jobs:
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platform-tools" > /dev/null
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # Firebase config for push (docs/mobile.md). Kept out of the repo; without it the app builds and has no push.
+      - name: Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > apps/mobile/android/app/google-services.json
+            node -e "const j=JSON.parse(require('fs').readFileSync('apps/mobile/android/app/google-services.json','utf8')); if(!j.client?.some(c=>c.client_info?.android_client_info?.package_name==='com.mortian.ownam')) { console.error('google-services.json has no Android app com.mortian.ownam'); process.exit(1) }"
+            echo "Firebase config added: the APK has push."
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON secret: the APK builds without push."
+          fi
       - name: Build the debug APK
         working-directory: apps/mobile
         env:

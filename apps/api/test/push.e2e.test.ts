@@ -141,3 +141,37 @@ describe('the in-app inbox', () => {
     await http.get('/v1/me/notifications').expect(401);
   });
 });
+
+describe('phone-app devices (Firebase)', () => {
+  it('a device registers to the signed-in person, moves to whoever signs in on it next, and is forgotten when Firebase says it is gone', async () => {
+    const ada = (await db.pool.query(`SELECT id FROM person WHERE phone = '+2348061110001'`)).rows[0].id;
+    const bayo = (await db.pool.query(`SELECT id FROM person WHERE phone = '+2348061110002'`)).rows[0].id;
+    const token = 'fcm-token-aaaaaaaaaaaaaaaaaaaaaaaa';
+    await http.post('/v1/me/push/devices').set(bearer('ada')).send({ platform: 'android', token }).expect(204);
+    await http.post('/v1/me/push/devices').set(bearer('ada')).send({ platform: 'web', token }).expect(400);
+    await http.post('/v1/me/push/devices').send({ platform: 'android', token }).expect(401);
+
+    const sent: { token: string; title: string }[] = [];
+    let answer: 'sent' | 'gone' = 'sent';
+    const fcm = { send: async (t: string, m: { title: string }) => (sent.push({ token: t, title: m.title }), answer) };
+    const push = new PushMessaging(new SandboxMessaging(), db.pool, null, fcm);
+    await push.send('push', ada, 'push_payment_received', { amount: '₦1,000.00', reference: 'FA-000001' });
+    expect(sent).toEqual([{ token, title: 'Payment received' }]);
+
+    // Bayo signs in on the same phone: Ada's messages no longer go to it.
+    await http.post('/v1/me/push/devices').set(bearer('bayo')).send({ platform: 'android', token }).expect(204);
+    await push.send('push', ada, 'push_payment_received', { amount: '₦1,000.00', reference: 'FA-000001' });
+    expect(sent).toHaveLength(1);
+    await push.send('push', bayo, 'push_payment_received', { amount: '₦2,000.00', reference: 'FA-000002' });
+    expect(sent).toHaveLength(2);
+
+    // Ada cannot remove Bayo's device; Bayo can, by signing out.
+    await http.delete('/v1/me/push/devices').set(bearer('ada')).send({ token }).expect(204);
+    expect((await db.pool.query('SELECT count(*)::int AS n FROM push_device WHERE token = $1', [token])).rows[0].n).toBe(1);
+
+    answer = 'gone';
+    await push.send('push', bayo, 'push_payment_received', { amount: '₦2,000.00', reference: 'FA-000002' });
+    expect((await db.pool.query('SELECT count(*)::int AS n FROM push_device WHERE token = $1', [token])).rows[0].n).toBe(0);
+  });
+});
+
