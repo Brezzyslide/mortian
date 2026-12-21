@@ -17,7 +17,7 @@ export interface DataStackProps extends StackProps {
 export class DataStack extends Stack {
   readonly db: rds.DatabaseInstance;
   readonly dbName = 'app';
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook', secrets.Secret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook' | 'fcm', secrets.Secret>;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
@@ -72,6 +72,8 @@ export class DataStack extends Stack {
       paystack: gen('PaystackSecretKey', 'Paystack secret key: replace with sk_test_… (staging) or sk_live_… (production)'),
       // The dashboard's webhook signing secret. Read only when the stage's paystackWebhookSigning is on.
       paystackWebhook: gen('PaystackWebhookSecrets', 'Paystack webhook signing secret: replace with whsec_… from the dashboard'),
+      // Firebase service-account key (JSON). Read only when the stage's fcmPush is on.
+      fcm: gen('FcmServiceAccount', 'Firebase service-account key for push to the phone apps: replace with the JSON from Firebase'),
     };
   }
 }

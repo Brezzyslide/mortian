@@ -13,6 +13,7 @@
     "@capacitor-community/background-geolocation": "1.3.2",
     "@capacitor/core": "8.3.7",
     "@capacitor/local-notifications": "8.3.1",
+    "@capacitor/push-notifications": "8.1.3",
     "@project/domain": "workspace:*",
     "@project/theme": "workspace:*",
     "react": "^19.1.0",

@@ -25,6 +25,11 @@ export interface StageSettings {
    * to start with anything else in it.
    */
   readonly paystackWebhookSigning: boolean;
+  /**
+   * Push to the phone apps through Firebase. Turn on only after the FcmServiceAccount secret holds the
+   * real service-account JSON: the API refuses to start with anything else in it.
+   */
+  readonly fcmPush: boolean;
 }
 
 export const STAGES: Record<'staging' | 'prod', StageSettings> = {
@@ -45,6 +50,7 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     paymentsProvider: 'paystack',
     collectionsProvider: 'sandbox',
     paystackWebhookSigning: false,
+    fcmPush: false,
   },
   prod: {
     stage: 'prod',
@@ -62,5 +68,6 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     paymentsProvider: 'sandbox',
     collectionsProvider: 'sandbox',
     paystackWebhookSigning: false,
+    fcmPush: false,
   },
 };

@@ -41,6 +41,16 @@ node scripts/prepare.mjs --live http://<your Mac's LAN IP>:5173/app/ && npx cap 
 
 The app then loads the dev server (same origin, so no API address is needed). Never upload a `--live` build.
 
+## Push notifications
+
+**Android: Firebase Cloud Messaging.** The app asks for permission once the person is signed in, registers the device (`POST /v1/me/push/devices`) and opens the message's page when a notification is tapped (pages inside the app only). Signing out removes the device. Every message is also in the in-app inbox, so a refused permission only loses the lock-screen alert.
+
+Setup (once, per Firebase project `Ownam`, owned by `admin@mortian.com.ng`):
+1. **The app's Firebase config:** `google-services.json` for Android app `com.mortian.ownam`. It is kept out of the repo (`.gitignore`): put its contents in the GitHub secret **`GOOGLE_SERVICES_JSON`**. The Android build writes it into `android/app/`, checks it is for `com.mortian.ownam`, and builds without push (with a warning) if the secret is missing.
+2. **The server's key:** the service-account JSON (Project settings → Service accounts → Generate new private key) goes in the Secrets Manager secret described "Firebase service-account key…" (af-south-1). Then set `fcmPush: true` for the stage in `infra/lib/stage.ts` and deploy. Not before: the API refuses to start with anything but a real service-account key in it.
+
+**iPhone: not yet.** On iOS the push plugin returns an APNs device token, which Firebase's send API cannot use, so the iPhone app does not register. iPhone push needs the Apple developer account and a choice between sending through APNs directly (the `.p8` key, Key ID, Team ID) or adding Firebase's iOS SDK.
+
 ## App ID
 
 `brand.appId` (`com.mortian.ownam` for now) is the Android application ID and iOS bundle ID. **It can never change once the app is in a store.** Confirm it before the first upload. Changing it before then means editing `brand.ts`, `android/app/build.gradle` (`namespace`, `applicationId`), moving `android/app/src/main/java/...`, and the iOS bundle ID in Xcode; `prepare.mjs` refuses to build while they differ.

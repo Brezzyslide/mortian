@@ -25,7 +25,7 @@ export interface AppStackProps extends StackProps {
   readonly appSg: ec2.ISecurityGroup;
   readonly db: rds.DatabaseInstance;
   readonly dbName: string;
-  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook', secrets.ISecret>;
+  readonly appSecrets: Record<'jwt' | 'otpPepper' | 'fieldKey' | 'webhook' | 'paystack' | 'paystackWebhook' | 'fcm', secrets.ISecret>;
   readonly alertEmail?: string;
   readonly contractsBucket: s3.IBucket;
   readonly kycBucket: s3.IBucket;
@@ -96,6 +96,7 @@ export class AppStack extends Stack {
       COLLECTIONS_WEBHOOK_SECRET: ecs.Secret.fromSecretsManager(props.appSecrets.webhook),
       ...(s.paymentsProvider === 'paystack' || s.collectionsProvider === 'paystack' ? { PAYSTACK_SECRET_KEY: ecs.Secret.fromSecretsManager(props.appSecrets.paystack) } : {}),
       ...(s.paystackWebhookSigning ? { PAYSTACK_WEBHOOK_SECRETS: ecs.Secret.fromSecretsManager(props.appSecrets.paystackWebhook) } : {}),
+      ...(s.fcmPush ? { FCM_SERVICE_ACCOUNT: ecs.Secret.fromSecretsManager(props.appSecrets.fcm) } : {}),
     };
 
     // ---------------- API service ----------------

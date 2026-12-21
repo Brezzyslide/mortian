@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { Bell, Inbox, useUnread } from './Inbox';
 import { brand } from '@project/domain';
 import { api, ApiError, hasStoredSession, logout, message, setSession, uploadFile } from './api';
-import { nativeLocation } from './platform';
+import { nativeLocation, nativePush } from './platform';
 import { BvnForm, useBvn } from './Bvn';
 import { ApplicationForm, ApplicationStatus } from './Application';
 import { shrinkImage } from './shrink';
@@ -159,10 +159,19 @@ export function App() {
     if (me === undefined) loadMe();
   }, [me, loadMe]);
 
-  const signOut = () => void Promise.all([logout(), nativeLocation()?.then((m) => m.stopTracking())]).then(() => (setMe(null), go('/app/')));
+  // The device stops getting this person's notifications before the session ends (the API call needs it).
+  const signOut = () =>
+    void (nativePush()?.then((m) => m.stopPush()) ?? Promise.resolve())
+      .then(() => Promise.all([logout(), nativeLocation()?.then((m) => m.stopTracking())]))
+      .then(() => (setMe(null), go('/app/')));
   const signIn = (next?: string) => go(next ? `/app/signin?next=${encodeURIComponent(next)}` : '/app/signin');
   const ready = !!me?.fullName;
   const [unread, checkUnread] = useUnread(ready);
+  // In the phone apps: ask for notifications once signed in, and register this device.
+  useEffect(() => {
+    if (ready) void nativePush()?.then((m) => m.startPush(go)).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
   // Moving between screens is a good moment to look for new messages.
   useEffect(() => checkUnread(), [route, checkUnread]);
   let body: ReactNode;

@@ -1,3 +1,4 @@
+import type { FcmSender } from './fcm.js';
 import type pg from 'pg';
 import webpush from 'web-push';
 import type { AdapterInfo, Channel, Messaging } from '@project/adapters';
@@ -79,6 +80,8 @@ export class PushMessaging implements Messaging {
     readonly inner: Messaging,
     private readonly pool: pg.Pool,
     private readonly sender: WebPushSender | null,
+    /** Firebase, for the Android and iOS apps. Null until the service-account key is configured. */
+    private readonly fcm: Pick<FcmSender, 'send'> | null = null,
   ) {
     this.info = inner.info;
   }
@@ -93,7 +96,9 @@ export class PushMessaging implements Messaging {
         .query('INSERT INTO notification (person_id, template_id, title, body, url) VALUES ($1, $2, $3, $4, $5)', [to, templateId, msg.title, msg.body.slice(0, 500), msg.url])
         .catch(() => undefined);
     }
-    if (!this.sender || !msg) return recorded;
+    if (!msg) return recorded;
+    await this.toApps(to, msg);
+    if (!this.sender) return recorded;
     const subs = await this.pool.query<{ id: string; endpoint: string; p256dh: string; auth: string }>(
       'SELECT id, endpoint, p256dh, auth FROM push_subscription WHERE person_id = $1',
       [to],
@@ -111,6 +116,20 @@ export class PushMessaging implements Messaging {
       }),
     );
     return recorded;
+  }
+
+  /** Every phone-app device of the person, through Firebase. A device Firebase reports as unregistered is forgotten. */
+  private async toApps(to: string, msg: { title: string; body: string; url: string }) {
+    if (!this.fcm) return;
+    const devices = await this.pool.query<{ id: string; token: string }>('SELECT id, token FROM push_device WHERE person_id = $1', [to]).catch(() => ({ rows: [] }));
+    await Promise.all(
+      devices.rows.map(async (d) => {
+        const r = await this.fcm!.send(d.token, msg).catch(() => 'failed' as const);
+        if (r === 'gone') await this.pool.query('DELETE FROM push_device WHERE id = $1', [d.id]).catch(() => undefined);
+        else if (r === 'sent') await this.pool.query('UPDATE push_device SET last_sent_at = now(), failures = 0 WHERE id = $1', [d.id]).catch(() => undefined);
+        else await this.pool.query('UPDATE push_device SET failures = failures + 1 WHERE id = $1', [d.id]).catch(() => undefined);
+      }),
+    );
   }
 }
 

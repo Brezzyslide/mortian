@@ -1,3 +1,4 @@
+import { parseServiceAccount } from './notifications/fcm.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
@@ -56,6 +57,22 @@ const schema = z
      */
     VAPID_PUBLIC_KEY: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/).optional(),
     VAPID_PRIVATE_KEY: z.string().regex(/^[A-Za-z0-9_-]{40,50}$/).optional(),
+    /**
+     * Firebase service-account key (the JSON Firebase downloads), for push to the Android and iOS apps.
+     * Without it, the apps get no push; the inbox still has every message. A secret.
+     */
+    FCM_SERVICE_ACCOUNT: z
+      .string()
+      .optional()
+      .refine((v) => {
+        if (!v) return true;
+        try {
+          parseServiceAccount(v);
+          return true;
+        } catch {
+          return false;
+        }
+      }, 'FCM_SERVICE_ACCOUNT must be a Firebase service-account key (JSON with type "service_account")'),
     /** Contact the push services can reach (mailto: or https:). */
     VAPID_SUBJECT: z.string().regex(/^(mailto:|https:\/\/)/).default('mailto:support@example.com'),
     COLLECTIONS_PROVIDER: z.enum(['sandbox', 'paystack']).default('sandbox'),
