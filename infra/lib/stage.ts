@@ -50,7 +50,8 @@ export const STAGES: Record<'staging' | 'prod', StageSettings> = {
     paymentsProvider: 'paystack',
     collectionsProvider: 'sandbox',
     paystackWebhookSigning: false,
-    fcmPush: false,
+    // The FcmServiceAccount secret holds the Ownam project's key (saved 21 Dec 2026).
+    fcmPush: true,
   },
   prod: {
     stage: 'prod',
