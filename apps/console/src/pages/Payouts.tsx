@@ -157,7 +157,24 @@ function SettingsPanel() {
   const action = useAction();
   const s = data?.settings;
   if (!data) return <ErrorBox error={error} />;
-  if (!s) return <p className="muted">Payout rules are not set. A super admin can load the placeholder rules.</p>;
+  if (!s)
+    return (
+      <div className="panel">
+        <h2 style={{ marginTop: 0 }}>Payout rules</h2>
+        <ErrorBox error={action.error} />
+        <p className="muted">
+          Payout rules are not set, so riders cannot add a bank account or withdraw.
+          {can('super_admin') && (
+            <>
+              {' '}
+              <button className="link" disabled={action.busy} onClick={() => void action.run(() => api('/admin/payouts/settings/seed-placeholder', { body: {} })).then(reload)}>
+                Load the placeholder payout rules
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+    );
   return (
     <div className="panel">
       <h2 style={{ marginTop: 0 }}>Payout rules</h2>
