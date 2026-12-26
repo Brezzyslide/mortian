@@ -1171,3 +1171,49 @@ describe('delivery zones', () => {
     );
   });
 });
+
+describe('placeholder settings', () => {
+  const as = (roles: string[]) => {
+    setTokens(null);
+    sessionStorage.setItem('console.refresh', 'r');
+    return (url: string) =>
+      url === '/v1/auth/refresh' ? { status: 200, body: { accessToken: jwt({ sub: 'u1', kind: 'staff', mfa: true, roles }), refreshToken: 'r2' } } : undefined;
+  };
+  const empty = (url: string) =>
+    url.startsWith('/v1/admin/payouts/bank-accounts') ? { status: 200, body: { accounts: [] } }
+    : url.startsWith('/v1/admin/payouts?') || url === '/v1/admin/payouts' ? { status: 200, body: { payouts: [] } }
+    : url === '/v1/admin/payouts/settings' ? { status: 200, body: { settings: null } }
+    : url === '/v1/admin/dispatch/pricing' ? { status: 200, body: { pricing: null } }
+    : url === '/v1/dispatch/prohibited-items' ? { status: 200, body: { version: 1, items: [] } }
+    : { status: 201, body: { created: true } };
+
+  it('a super admin loads the placeholder payout rules when none are set', async () => {
+    const user = userEvent.setup();
+    const auth = as(['super_admin']);
+    handler = (url) => auth(url) ?? empty(url);
+    window.history.pushState({}, '', '/console/payouts');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Load the placeholder payout rules' }));
+    await waitFor(() => expect(calls).toContain('POST /v1/admin/payouts/settings/seed-placeholder'));
+    await waitFor(() => expect(calls.filter((c) => c === 'GET /v1/admin/payouts/settings').length).toBeGreaterThan(1));
+  });
+
+  it('a super admin loads the placeholder delivery prices when none are set', async () => {
+    const user = userEvent.setup();
+    const auth = as(['super_admin']);
+    handler = (url) => auth(url) ?? empty(url);
+    window.history.pushState({}, '', '/console/delivery-pricing');
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Load the placeholder prices' }));
+    await waitFor(() => expect(calls).toContain('POST /v1/admin/dispatch/pricing/seed-placeholder'));
+  });
+
+  it('a manager is told the rules are missing but gets no load button', async () => {
+    const auth = as(['manager']);
+    handler = (url) => auth(url) ?? empty(url);
+    window.history.pushState({}, '', '/console/payouts');
+    render(<App />);
+    expect(await screen.findByText(/Payout rules are not set/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load the placeholder payout rules' })).toBeNull();
+  });
+});

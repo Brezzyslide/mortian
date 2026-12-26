@@ -509,7 +509,19 @@ export function DispatchPricing() {
   return (
     <Page title="Delivery pricing">
       <ErrorBox error={error ?? action.error} />
-      {data && !p && <p className="muted">No pricing yet. A super admin can load the placeholder prices.</p>}
+      {data && !p && (
+        <p className="muted">
+          No pricing yet, so deliveries cannot be booked.
+          {can('super_admin') && (
+            <>
+              {' '}
+              <button className="link" disabled={action.busy} onClick={() => void action.run(() => api('/admin/dispatch/pricing/seed-placeholder', { body: {} })).then(reload)}>
+                Load the placeholder prices
+              </button>
+            </>
+          )}
+        </p>
+      )}
       {p && (
         <div className="panel">
           {p.isPlaceholder && <Notice>Placeholder prices for testing, not market rates.</Notice>}
